@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/QexleOSS/qany/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/QexleOSS/qany?style=flat-square"></a>
   <a href="https://github.com/QexleOSS/qany/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/QexleOSS/qany?style=flat-square"></a>
-  <a href="https://www.npmjs.com/package/qany"><img alt="npm version" src="https://img.shields.io/npm/v/qany?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/@qexle/qany"><img alt="npm version" src="https://img.shields.io/npm/v/@qexle/qany?style=flat-square"></a>
   <img alt="Zig 0.17.1" src="https://img.shields.io/badge/zig-0.17.1-9caf88?style=flat-square">
 </p>
 
@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex
 # npm/bun (any OS; needs Node >= 18/bun at install time)
-npm i -g qany        # or: bun i -g qany
+npm i -g @qexle/qany        # or: bun i -g @qexle/qany
 ```
 
 Build from source instead (needs Zig 0.17.1):

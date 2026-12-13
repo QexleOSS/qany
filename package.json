@@ -1,5 +1,5 @@
 {
-  "name": "qany",
+  "name": "@qexle/qany",
   "version": "0.1.0",
   "description": "Zero-dependency keyless web search & fetch in one Zig binary",
   "author": "Qexle",
