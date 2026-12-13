@@ -1,0 +1,120 @@
+name: release
+
+# A v* tag also publishes a GitHub Release — install.sh/install.ps1 download from it.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-linux-musl
+          - target: aarch64-linux-musl
+          - target: x86_64-macos
+          - target: aarch64-macos
+          - target: x86_64-windows
+          - target: aarch64-windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Version (tag name, else dev)
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "VER=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          else
+            echo "VER=dev" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build + package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/stage
+          BIN=qany
+          [[ "$TARGET" == *windows* ]] && BIN=qany.exe
+          zig build-exe -O ReleaseFast -fstrip -target "$TARGET" \
+            main.zig -femit-bin="dist/stage/$BIN"
+          cp README.md dist/stage/
+          if [[ "$TARGET" == *windows* ]]; then
+            (cd dist/stage && zip -q "../qany-${VER}-${TARGET}.zip" .)
+          else
+            tar -czf "dist/qany-${VER}-${TARGET}.tar.gz" -C dist/stage .
+          fi
+          ls -lh dist/
+        env:
+          TARGET: ${{ matrix.target }}
+
+      - name: Smoke test (linux x86_64)
+        if: matrix.target == 'x86_64-linux-musl'
+        shell: bash
+        run: |
+          mkdir -p /tmp/qany-smoke
+          tar -xzf "dist/qany-${VER}-${{ matrix.target }}.tar.gz" -C /tmp/qany-smoke
+          /tmp/qany-smoke/qany help | grep -q "Commands"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qany-${{ env.VER }}-${{ matrix.target }}
+          path: dist/qany-*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums + publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum qany-* > checksums.txt
+          cat checksums.txt
+          gh release create "$GITHUB_REF_NAME" ./* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+          || gh release upload "$GITHUB_REF_NAME" ./* \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Binaries are fetched from the GitHub Release at install time, keeping this
+  # tarball tiny; needs NPM_TOKEN, otherwise skips and stays green.
+  npm:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          registry-url: https://registry.npmjs.org
+      - name: Publish to npm
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret not set. Skipping npm publish."
+            echo "Add one (npmjs.com -> Access Tokens -> Automation) under repo Settings -> Secrets."
+            exit 0
+          fi
+          npm pkg set version="${GITHUB_REF_NAME#v}"
+          npm publish --access public

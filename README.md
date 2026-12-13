@@ -1,0 +1,88 @@
+<p align="center">
+  <img src="https://i.imageupload.app/e3dd8a1cfc33bdf11280.svg" alt="qany" width="120">
+</p>
+
+<p align="center">
+  <a href="https://github.com/QexleOSS/qany/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/QexleOSS/qany?style=flat-square"></a>
+  <a href="https://github.com/QexleOSS/qany/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/QexleOSS/qany?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/qany"><img alt="npm version" src="https://img.shields.io/npm/v/qany?style=flat-square"></a>
+  <img alt="Zig 0.17.1" src="https://img.shields.io/badge/zig-0.17.1-9caf88?style=flat-square">
+</p>
+
+# qany
+
+Zero-dependency keyless web search & fetch in one Zig file (`main.zig`, stdlib only).
+No API keys/accounts/cache files/config. 1 static binary for you to install.
+
+<p align="center">
+  <img src="https://i.imageupload.app/cc41f228b1e3544cc74b.gif" alt="qany demo (search, docs, and fetch in a terminal)" width="640">
+</p>
+
+## Install
+
+Prebuilt binaries for Linux (x86_64/aarch64), macOS (x86_64/arm64), and
+Windows (x86_64/arm64) are on the [Releases page](https://github.com/QexleOSS/qany/releases).
+
+```sh
+# Linux/macOS
+curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex
+# npm/bun (any OS; needs Node >= 18/bun at install time)
+npm i -g qany        # or: bun i -g qany
+```
+
+Build from source instead (needs Zig 0.17.1):
+
+```sh
+zig build-exe -O ReleaseFast main.zig -femit-bin=qany              # -> ./qany
+zig build-exe -O ReleaseFast -target x86_64-windows main.zig -femit-bin=qany.exe  # cross-compile
+```
+
+## Usage (nothing to memorize)
+
+```sh
+qany where did yazidis originate     # bare words      -> web search
+qany https://github.com/owner/repo   # a URL           -> fetch as clean text
+qany docs zig http client            # docs + topic    -> official docs, latest first
+qany zig docs http client            # same, other order
+qany docs python 3.11 asyncio gather # name a version  -> that exact version, not latest
+```
+
+Explicit forms also work: `qany search <query>`, `qany fetch <url>`, `qany docs <query>`.
+`qany` or `qany help` prints usage.
+
+## How it works
+
+Fetch strips boilerplate (script/style/nav/header/footer) to readable text.
+GitHub repo URLs return the README (via `raw.githubusercontent.com`); GitHub
+`/blob/` URLs return the raw file. If a live fetch is refused, qany falls back
+to the matching Wayback Machine snapshot.
+
+Search fuses results from DuckDuckGo Lite (workhorse web index), Brave (429s
+stdlib-TLS clients from many IPs; fused when it answers), Marginalia (HTML
+search needs no key and always runs; its api2 JSON API runs only if you set
+your own key (`export MARGINALIA_API_KEY=your-key`)), and Wikipedia (structured facts),
+ranked by reciprocal rank. Every source is optional so if you block 1, you'll
+still get results from the others.
+
+The answer block is extractive (nothing is generated), qany copies the best
+query-matching sentences verbatim from the top fetched pages and the top-8
+search-result snippets (pages that block live fetch still answer via their
+excerpt), with citations.
+It notes when the winning sentence's salient terms also appear in another
+independent source (that's only token overlap, not agreement with the claim),
+so qany says "matching terms in N other source(s)" rather than corroborated.
+
+Docs mode boosts official-looking hosts (`docs.*`, `/docs/`, known ecosystem
+hosts like `ziglang.org`), prefers `/latest/`/`/stable/` URLs, and demotes old
+versioned paths unless you named a version (e.g., `qany docs python 3.11 …`) the exact-version pages get boosted & `/latest/`
+loses. For known ecosystems it also
+probes the official `llms-full.txt`/`llms.txt` (latest by definition) and
+answers verbatim from it when present.
+
+## Star history
+
+<p align="center">
+  <a href="https://star-history.com/#QexleOSS/qany&Date"><img alt="Star History Chart" src="https://api.star-history.com/svg?repos=QexleOSS/qany&type=Date" width="640"></a>
+</p>

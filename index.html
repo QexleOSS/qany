@@ -1,0 +1,2481 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>qany: keyless web search and fetch, verbatim answers</title>
+    <meta
+      name="description"
+      content="qany is a keyless zero-dependency command-line tool for web search, fetch, and official docs. Answers copy sentences from live pages word for word, with citations."
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#171a20"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#111318"
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%239caf88'/%3E%3Cpath fill='%232b211a' fill-rule='evenodd' d='M28.8 11.2H48V49.6L40.8 52.8V44H28.8A12.8 12.8 0 0 1 16 31.2V24.8A12.8 12.8 0 0 1 28.8 11.2ZM28.8 18.4H34.4A6.4 6.4 0 0 1 40.8 24.8V30.4A6.4 6.4 0 0 1 34.4 36.8H28A6.4 6.4 0 0 1 21.6 30.4V24.8A6.4 6.4 0 0 1 28.8 18.4Z'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geologica:wght@300..800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      @layer tokens {
+        :root {
+          color-scheme: light dark;
+          --bg: light-dark(oklch(0.19 0.018 232), oklch(0.15 0.016 232));
+          --surface: light-dark(oklch(0.23 0.018 232), oklch(0.19 0.016 232));
+          --surface-2: light-dark(oklch(0.27 0.018 232), oklch(0.23 0.016 232));
+          --field: light-dark(oklch(0.25 0.018 232), oklch(0.21 0.016 232));
+          --ink: light-dark(oklch(0.92 0.012 232), oklch(0.92 0.012 232));
+          --ink-2: light-dark(oklch(0.8 0.016 232), oklch(0.81 0.016 232));
+          --ink-3: light-dark(oklch(0.68 0.014 232), oklch(0.69 0.014 232));
+          --accent: oklch(0.72 0.055 145);
+          --accent-deep: oklch(0.8 0.055 145);
+          --on-accent: oklch(0.22 0.03 55);
+          --logo-bg: #9caf88;
+          --danger: oklch(0.72 0.155 28);
+          --line: color-mix(in oklch, var(--ink) 13%, transparent);
+          --line-strong: color-mix(in oklch, var(--ink) 26%, transparent);
+          --tint: color-mix(in oklch, var(--accent) 22%, transparent);
+          --tint-soft: color-mix(in oklch, var(--accent) 13%, transparent);
+          --s1: 4px;
+          --s2: 8px;
+          --s3: 12px;
+          --s4: 16px;
+          --s5: 20px;
+          --s6: 24px;
+          --s8: 32px;
+          --s10: 40px;
+          --s12: 48px;
+          --s16: 64px;
+          /* radius system: controls 8/fields+panels 12/surfaces 20/chips pill. Nested: inner = outer - padding. */
+          --r-sm: 8px;
+          --r-md: 12px;
+          --r-lg: 20px;
+          --r-chip: 999px;
+          --shadow-float:
+            0 1px 2px color-mix(in oklch, var(--ink) 10%, transparent),
+            0 8px 24px -8px color-mix(in oklch, var(--ink) 16%, transparent),
+            0 24px 48px -16px color-mix(in oklch, var(--ink) 12%, transparent);
+          --font-ui:
+            "Geologica", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+            "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+          --font-mono:
+            ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
+            "Liberation Mono", monospace;
+          --text-display: clamp(2.5rem, 1.75rem + 3.1vw, 4rem);
+          --text-h2: clamp(1.75rem, 1.35rem + 1.9vw, 2.5rem);
+          --text-h3: 1.25rem;
+          --text-body: 1.0625rem;
+          --text-sm: 0.875rem;
+          --text-micro: 0.78125rem;
+          --ease-press: 120ms ease-out;
+          --ease-state: 200ms ease-out;
+          --ease-spring: cubic-bezier(0.3, 1.4, 0.4, 1);
+          --pad-row: var(--s4);
+          --measure: 68ch;
+        }
+        @media (prefers-contrast: more) {
+          :root {
+            --line: color-mix(in oklch, var(--ink) 34%, transparent);
+            --ink-2: light-dark(oklch(0.9 0.016 232), oklch(0.9 0.016 232));
+            --ink-3: light-dark(oklch(0.8 0.014 232), oklch(0.8 0.014 232));
+          }
+        }
+      }
+
+      @layer base {
+        *,
+        *::before,
+        *::after {
+          box-sizing: border-box;
+        }
+        html {
+          scroll-behavior: smooth;
+          -webkit-text-size-adjust: 100%;
+          interpolate-size: allow-keywords;
+          scrollbar-color: var(--ink-3) transparent;
+        }
+        @media (prefers-reduced-motion: no-preference) {
+          @view-transition {
+            navigation: auto;
+          }
+        }
+        body {
+          margin: 0;
+          background: var(--bg);
+          color: var(--ink);
+          font: 400 var(--text-body)/1.6 var(--font-ui);
+          -webkit-font-smoothing: antialiased;
+          text-rendering: optimizeLegibility;
+          overscroll-behavior-y: none;
+        }
+        ::selection {
+          background: var(--tint);
+          color: var(--ink);
+        }
+        :focus-visible {
+          outline: 2px solid var(--accent-deep);
+          outline-offset: 2px;
+          border-radius: 4px;
+        }
+        a {
+          color: var(--accent-deep);
+          text-underline-offset: 3px;
+        }
+        a:hover {
+          color: var(--ink);
+        }
+        h1,
+        h2,
+        h3 {
+          text-wrap: balance;
+          letter-spacing: -0.022em;
+          line-height: 1.12;
+          margin: 0;
+          text-box-trim: trim-both;
+          text-box-edge: cap alphabetic;
+        }
+        p {
+          text-wrap: pretty;
+        }
+        code,
+        .mono {
+          font-family: var(--font-mono);
+          font-variant-numeric: tabular-nums;
+        }
+        .num {
+          font-variant-numeric: tabular-nums;
+        }
+        button {
+          font: inherit;
+          color: inherit;
+        }
+        .visually-hidden {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          margin: -1px;
+          padding: 0;
+          overflow: hidden;
+          clip: rect(0 0 0 0);
+          white-space: nowrap;
+          border: 0;
+        }
+        .skip-link {
+          position: absolute;
+          left: var(--s4);
+          top: -60px;
+          z-index: 60;
+          background: var(--ink);
+          color: var(--bg);
+          padding: var(--s2) var(--s4);
+          border-radius: var(--r-sm);
+          transition: top var(--ease-state);
+        }
+        .skip-link:focus {
+          top: var(--s3);
+          color: var(--bg);
+        }
+        main {
+          display: block;
+        }
+        section[id],
+        div[id="try"] {
+          scroll-margin-top: 88px;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          html {
+            scroll-behavior: auto;
+          }
+          *,
+          *::before,
+          *::after {
+            animation-duration: 0.01ms !important;
+            transition-duration: 0.01ms !important;
+          }
+        }
+        @media (forced-colors: active) {
+          .btn-primary,
+          .btn-ghost,
+          .chip,
+          .seg button[aria-pressed="true"] {
+            border: 1px solid ButtonText;
+          }
+          .skel {
+            background: GrayText !important;
+          }
+        }
+      }
+
+      @layer components {
+        .wrap {
+          width: min(74rem, 100% - 2.5rem);
+          margin-inline: auto;
+        }
+
+        .site-header {
+          position: sticky;
+          top: 0;
+          z-index: 50;
+          background: color-mix(in oklch, var(--bg) 82%, transparent);
+          -webkit-backdrop-filter: blur(14px) saturate(1.3);
+          backdrop-filter: blur(14px) saturate(1.3);
+          border-bottom: 1px solid transparent;
+          transition: border-color var(--ease-state);
+        }
+        @supports (animation-timeline: scroll()) {
+          .site-header {
+            animation: header-line linear both;
+            animation-timeline: scroll(root block);
+          }
+          @keyframes header-line {
+            to {
+              border-bottom-color: var(--line);
+            }
+          }
+        }
+        .header-inner {
+          display: flex;
+          align-items: center;
+          gap: var(--s5);
+          min-height: 64px;
+        }
+        .brand {
+          display: inline-flex;
+          align-items: center;
+          gap: var(--s2);
+          color: var(--ink);
+          text-decoration: none;
+          font-weight: 700;
+          font-size: 1.125rem;
+          letter-spacing: -0.02em;
+        }
+        .brand svg {
+          width: 28px;
+          height: 28px;
+          flex: none;
+        }
+        .brand-tile {
+          width: 36px;
+          height: 36px;
+          background: var(--logo-bg);
+          color: var(--on-accent);
+          border-radius: 10px;
+          display: grid;
+          place-items: center;
+          corner-shape: squircle;
+          flex: none;
+        }
+        .brand-tile svg {
+          width: 22px;
+          height: 22px;
+        }
+        .site-nav {
+          display: flex;
+          gap: var(--s4);
+          margin-inline-start: auto;
+        }
+        .site-nav a {
+          color: var(--ink-2);
+          text-decoration: none;
+          font-size: var(--text-sm);
+          font-weight: 500;
+          padding: var(--s2) var(--s1);
+          border-radius: var(--r-sm);
+        }
+        .site-nav a:hover {
+          color: var(--ink);
+          background: var(--surface-2);
+        }
+        @media (max-width: 720px) {
+          .site-nav {
+            display: none;
+          }
+        }
+
+        .btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: var(--s2);
+          min-height: 44px;
+          padding: var(--s2) var(--s5);
+          border-radius: var(--r-sm);
+          font-weight: 600;
+          font-size: 0.9375rem;
+          text-decoration: none;
+          cursor: pointer;
+          white-space: nowrap;
+          border: 1px solid transparent;
+          transition:
+            background var(--ease-press),
+            border-color var(--ease-press),
+            opacity var(--ease-press);
+        }
+        .btn:active {
+          opacity: 0.82;
+        }
+        .btn-primary {
+          background: var(--accent);
+          color: var(--on-accent);
+        }
+        .btn-primary:hover {
+          background: color-mix(in oklch, var(--accent) 86%, var(--ink));
+          color: var(--on-accent);
+        }
+        .btn-ghost {
+          background: transparent;
+          border-color: var(--line-strong);
+          color: var(--ink);
+        }
+        .btn-ghost:hover {
+          background: var(--surface-2);
+        }
+        .btn-mini {
+          min-height: 36px;
+          padding: var(--s1) var(--s3);
+          font-size: var(--text-sm);
+          font-weight: 600;
+        }
+        .btn svg {
+          width: 17px;
+          height: 17px;
+          flex: none;
+        }
+        .btn[disabled] {
+          opacity: 0.45;
+          pointer-events: none;
+        }
+        .btn.copied,
+        .copy-btn.copied {
+          border-color: var(--accent-deep);
+          color: var(--accent-deep);
+        }
+
+        .hero {
+          padding: clamp(2.5rem, 6vw, 5rem) 0 var(--s16);
+        }
+        .hero-grid {
+          display: grid;
+          gap: var(--s10);
+        }
+        @media (min-width: 68rem) {
+          .hero-grid {
+            grid-template-columns: 6fr 6fr;
+            align-items: start;
+            gap: var(--s12);
+          }
+        }
+        .hero h1 {
+          font-size: var(--text-display);
+          line-height: 1.04;
+          letter-spacing: -0.028em;
+          font-weight: 700;
+          text-wrap: balance;
+        }
+        .hero .lede {
+          color: var(--ink-2);
+          font-size: 1.1875rem;
+          line-height: 1.55;
+          margin: var(--s5) 0 0;
+          max-width: 52ch;
+        }
+        .hero-ctas {
+          display: flex;
+          flex-wrap: wrap;
+          gap: var(--s3);
+          margin-top: var(--s6);
+        }
+        @media (max-width: 560px) {
+          .hero-ctas .btn {
+            flex: 1 1 10rem;
+          }
+        }
+        .hero-meta {
+          color: var(--ink-3);
+          font-size: var(--text-sm);
+          margin-top: var(--s4);
+        }
+
+        .gui {
+          background: var(--surface);
+          border: 1px solid var(--line);
+          border-radius: var(--r-lg);
+          box-shadow: var(--shadow-float);
+          overflow: hidden;
+          container-type: inline-size;
+          corner-shape: squircle;
+          transition: box-shadow 220ms ease-out;
+        }
+        .gui.attn {
+          box-shadow:
+            0 0 0 3px var(--accent-deep),
+            var(--shadow-float);
+        }
+        .gui-top {
+          display: flex;
+          align-items: center;
+          gap: var(--s3);
+          padding: var(--s3) var(--s4);
+          border-bottom: 1px solid var(--line);
+          background: var(--surface-2);
+          flex-wrap: wrap;
+        }
+        .prompt-line {
+          font-family: var(--font-mono);
+          font-size: var(--text-sm);
+          color: var(--ink-2);
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          flex: 1 1 12rem;
+        }
+        .prompt-line .qmark {
+          color: var(--accent-deep);
+          font-weight: 700;
+        }
+        .gui-body {
+          padding: var(--s5);
+          display: grid;
+          gap: var(--s4);
+        }
+        .gui-label {
+          font-weight: 600;
+          font-size: 0.9375rem;
+          margin: 0;
+        }
+        .query-row {
+          display: flex;
+          gap: var(--s2);
+          align-items: stretch;
+        }
+        .query-field {
+          flex: 1 1 auto;
+          display: flex;
+          align-items: center;
+          gap: var(--s2);
+          min-width: 0;
+          background: var(--field);
+          border: 1px solid var(--line-strong);
+          border-radius: var(--r-md);
+          padding-inline: var(--s3);
+          transition:
+            border-color var(--ease-state),
+            box-shadow var(--ease-state);
+        }
+        .query-field:focus-within {
+          border-color: var(--accent-deep);
+          box-shadow: 0 0 0 3px var(--tint-soft);
+        }
+        .query-field .chev {
+          color: var(--accent-deep);
+          font-family: var(--font-mono);
+          font-weight: 700;
+          flex: none;
+        }
+        .query-field input {
+          flex: 1;
+          min-width: 0;
+          border: 0;
+          background: transparent;
+          color: var(--ink);
+          font: 400 1rem/1.4 var(--font-mono);
+          padding: var(--s3) 0;
+          outline: none;
+        }
+        .query-field input::placeholder {
+          color: var(--ink-3);
+        }
+        .mode-seg {
+          display: inline-flex;
+          background: var(--surface-2);
+          border: 1px solid var(--line);
+          border-radius: var(--r-md);
+          padding: var(--s1);
+          gap: 2px;
+        }
+        .mode-seg button {
+          border: 0;
+          background: transparent;
+          color: var(--ink-2);
+          font-size: var(--text-sm);
+          font-weight: 600;
+          min-height: 36px;
+          padding: var(--s1) var(--s3);
+          border-radius: var(--r-sm);
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          transition:
+            background var(--ease-press),
+            color var(--ease-press);
+        }
+        .mode-seg button svg {
+          width: 15px;
+          height: 15px;
+        }
+        .mode-seg button[aria-pressed="true"] {
+          background: var(--surface);
+          color: var(--ink);
+          box-shadow: 0 1px 3px color-mix(in oklch, var(--ink) 14%, transparent);
+        }
+        .mode-seg button:active {
+          opacity: 0.8;
+        }
+        .chip {
+          font-family: var(--font-mono);
+          font-size: 0.8125rem;
+          min-height: 36px;
+          padding: var(--s1) var(--s3);
+          border-radius: var(--r-chip);
+          border: 1px solid var(--line-strong);
+          background: transparent;
+          color: var(--ink-2);
+          cursor: pointer;
+          transition:
+            background var(--ease-press),
+            color var(--ease-press),
+            border-color var(--ease-press);
+        }
+        .chip:hover {
+          background: var(--surface-2);
+          color: var(--ink);
+          border-color: var(--accent-deep);
+        }
+        .chip:active {
+          opacity: 0.8;
+        }
+
+        .output {
+          border-radius: var(--r-md);
+          background: var(--field);
+          padding: var(--s4);
+          min-height: 13.5rem;
+          display: grid;
+          gap: var(--s3);
+          align-content: start;
+        }
+        .out-head {
+          display: flex;
+          align-items: flex-start;
+          gap: var(--s3);
+          flex-wrap: wrap;
+        }
+        .out-title {
+          font-size: 1rem;
+          font-weight: 600;
+          margin: 0;
+          flex: 1;
+          min-width: 12rem;
+          overflow-wrap: anywhere;
+        }
+        .out-actions {
+          display: flex;
+          gap: var(--s2);
+          flex-wrap: wrap;
+        }
+        .answer {
+          background: var(--tint-soft);
+          border-radius: var(--r-sm);
+          padding: var(--s3) var(--s4);
+          display: grid;
+          gap: var(--s2);
+        }
+        .answer-label {
+          display: flex;
+          align-items: center;
+          gap: var(--s2);
+          font-size: var(--text-sm);
+          font-weight: 600;
+          color: var(--ink);
+        }
+        .answer-label svg {
+          width: 16px;
+          height: 16px;
+          color: var(--accent-deep);
+          flex: none;
+        }
+        .answer-label .plain {
+          color: var(--ink-2);
+          font-weight: 500;
+        }
+        .answer-sentence {
+          margin: 0;
+          font-size: 1.0625rem;
+          line-height: 1.55;
+        }
+        .answer-sentence .sweep {
+          background-image: linear-gradient(var(--tint), var(--tint));
+          background-repeat: no-repeat;
+          background-size: 0% 100%;
+          padding-inline: 2px;
+          margin-inline: -2px;
+        }
+        .answer-sentence .sweep.go {
+          animation: sweep 240ms var(--ease-state) forwards;
+        }
+        @keyframes sweep {
+          to {
+            background-size: 100% 100%;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .answer-sentence .sweep {
+            background-size: 100% 100%;
+          }
+        }
+        .cite {
+          font-size: 0.72em;
+          font-weight: 700;
+          color: var(--accent-deep);
+          text-decoration: none;
+          vertical-align: super;
+          padding: 0 1px;
+        }
+        .cite:hover {
+          text-decoration: underline;
+        }
+        .results {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+          display: grid;
+        }
+        .results li {
+          padding: var(--pad-row) 0;
+          border-top: 1px solid var(--line);
+          display: grid;
+          gap: 2px;
+        }
+        .results li:first-child {
+          border-top: 0;
+        }
+        .result-title {
+          font-weight: 600;
+          font-size: 0.9375rem;
+          color: var(--ink);
+          text-decoration: none;
+          overflow-wrap: anywhere;
+        }
+        .result-title:hover {
+          text-decoration: underline;
+          text-decoration-color: var(--accent-deep);
+        }
+        .result-meta {
+          font-family: var(--font-mono);
+          font-size: var(--text-micro);
+          color: var(--ink-3);
+          overflow-wrap: anywhere;
+        }
+        .result-snip {
+          color: var(--ink-2);
+          font-size: var(--text-sm);
+          line-height: 1.55;
+          margin: 0;
+        }
+        .fetch-text {
+          font-family: var(--font-mono);
+          font-size: 0.84375rem;
+          line-height: 1.65;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          margin: 0;
+          max-height: 17rem;
+          overflow: auto;
+          padding-inline-end: var(--s2);
+        }
+        .note {
+          display: flex;
+          gap: var(--s2);
+          align-items: flex-start;
+          font-size: var(--text-sm);
+          color: var(--ink-2);
+        }
+        .note code {
+          background: var(--surface-2);
+          padding: 1px 6px;
+          border-radius: 5px;
+          font-size: 0.8125rem;
+          overflow-wrap: anywhere;
+        }
+        .error-box .answer-label svg {
+          color: var(--danger);
+        }
+        .skel {
+          border-radius: 6px;
+          background: var(--surface-2);
+        }
+        .skel-line {
+          height: 0.95em;
+          margin: 0.35em 0;
+        }
+        .skel-row {
+          display: grid;
+          gap: 6px;
+          padding: var(--s3) 0;
+          border-top: 1px solid var(--line);
+        }
+        .gui-foot {
+          display: flex;
+          flex-wrap: wrap;
+          gap: var(--s3);
+          align-items: center;
+          justify-content: space-between;
+        }
+        .history {
+          display: flex;
+          flex-wrap: wrap;
+          gap: var(--s2);
+          align-items: center;
+          font-size: var(--text-sm);
+          color: var(--ink-3);
+          min-width: 0;
+        }
+        .history[hidden] {
+          display: none;
+        }
+        .history .chip {
+          max-width: 16rem;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .kbd-hint {
+          font-size: var(--text-micro);
+          color: var(--ink-3);
+        }
+        .kbd-hint kbd {
+          font-family: var(--font-mono);
+          background: var(--surface-2);
+          border: 1px solid var(--line-strong);
+          border-bottom-width: 2px;
+          border-radius: 5px;
+          padding: 0 5px;
+          font-size: 0.72rem;
+        }
+        @container (max-width: 560px) {
+          .prompt-line {
+            flex: 1 1 100%;
+          }
+          .gui-top .mode-seg button {
+            padding-inline: var(--s2);
+          }
+          .gui-body {
+            padding: var(--s4);
+          }
+          .query-row {
+            flex-wrap: wrap;
+          }
+          .query-field {
+            flex-basis: 100%;
+          }
+          .query-row .btn-primary {
+            flex: 1 1 100%;
+            min-height: 48px;
+          }
+          .output {
+            min-height: 11rem;
+          }
+        }
+
+        .section {
+          padding: clamp(3rem, 7vw, 5.5rem) 0;
+          content-visibility: auto;
+          contain-intrinsic-size: auto 640px;
+        }
+        .section + .section {
+          border-top: 1px solid var(--line);
+        }
+        .section h2 {
+          font-size: var(--text-h2);
+          font-weight: 700;
+          letter-spacing: -0.024em;
+          max-width: 22ch;
+        }
+        .section .sub {
+          color: var(--ink-2);
+          margin: var(--s4) 0 0;
+          max-width: var(--measure);
+        }
+        .mode-rows {
+          margin-top: var(--s10);
+          border-top: 1px solid var(--line);
+        }
+        .mode-row {
+          display: grid;
+          gap: var(--s3) var(--s8);
+          padding: var(--s6) 0;
+          border-bottom: 1px solid var(--line);
+          align-items: start;
+        }
+        @media (min-width: 48rem) {
+          .mode-row {
+            grid-template-columns: minmax(16rem, 26rem) 1fr auto;
+          }
+        }
+        .mode-cmd {
+          font-family: var(--font-mono);
+          font-size: 0.9375rem;
+          background: var(--surface);
+          border: 1px solid var(--line);
+          border-radius: var(--r-md);
+          padding: var(--s3) var(--s4);
+          display: block;
+          overflow-wrap: anywhere;
+        }
+        .mode-cmd .p {
+          color: var(--accent-deep);
+          font-weight: 700;
+        }
+        .mode-row h3 {
+          font-size: 1.0625rem;
+          margin-bottom: var(--s1);
+        }
+        .mode-row p {
+          margin: 0;
+          color: var(--ink-2);
+          max-width: 56ch;
+        }
+        .mode-row p code {
+          font-size: 0.85em;
+          background: var(--surface-2);
+          padding: 1px 6px;
+          border-radius: 5px;
+        }
+
+        .verbatim-grid {
+          display: grid;
+          gap: var(--s10);
+          margin-top: var(--s10);
+        }
+        @media (min-width: 60rem) {
+          .verbatim-grid {
+            grid-template-columns: 1fr 1fr;
+            align-items: start;
+          }
+        }
+        .points {
+          display: grid;
+          gap: var(--s6);
+          margin: 0;
+          padding: 0;
+          list-style: none;
+        }
+        .points li {
+          display: grid;
+        }
+        .points h3 {
+          font-size: 1rem;
+          margin-bottom: 2px;
+        }
+        .points p {
+          margin: 0;
+          color: var(--ink-2);
+          font-size: 0.9375rem;
+        }
+        .quote-card {
+          background: var(--surface);
+          border: 1px solid var(--line);
+          border-radius: var(--r-lg);
+          padding: var(--s6);
+          corner-shape: squircle;
+        }
+        .quote-card blockquote {
+          margin: 0;
+          font-size: 1.1875rem;
+          line-height: 1.5;
+          letter-spacing: -0.01em;
+        }
+        .quote-card .srcs {
+          margin: var(--s5) 0 0;
+          padding: var(--s4) 0 0;
+          border-top: 1px solid var(--line);
+          list-style: none;
+          display: grid;
+          gap: var(--s2);
+          font-size: var(--text-sm);
+          color: var(--ink-2);
+        }
+        .quote-card .srcs .n {
+          font-family: var(--font-mono);
+          color: var(--accent-deep);
+          font-weight: 700;
+          margin-right: var(--s2);
+        }
+
+        .src-table {
+          margin-top: var(--s10);
+          border-top: 1px solid var(--line);
+        }
+        .src-row {
+          display: grid;
+          gap: var(--s2) var(--s8);
+          padding: var(--s5) 0;
+          border-bottom: 1px solid var(--line);
+        }
+        @media (min-width: 48rem) {
+          .src-row {
+            grid-template-columns: 11rem 13rem 1fr;
+            align-items: baseline;
+          }
+        }
+        .src-name {
+          font-weight: 600;
+        }
+        .src-name .host {
+          display: block;
+          font-family: var(--font-mono);
+          font-size: var(--text-micro);
+          color: var(--ink-3);
+          font-weight: 400;
+          margin-top: 2px;
+        }
+        .src-role {
+          color: var(--ink-2);
+          font-size: 0.9375rem;
+        }
+        .src-note {
+          color: var(--ink-2);
+          font-size: 0.9375rem;
+          margin: 0;
+          max-width: 62ch;
+        }
+        .src-note code {
+          font-size: 0.85em;
+          background: var(--surface-2);
+          padding: 1px 6px;
+          border-radius: 5px;
+        }
+        .install-steps {
+          margin-top: var(--s10);
+          display: grid;
+          gap: var(--s8);
+        }
+        .install-steps > * {
+          min-width: 0;
+        }
+        @media (min-width: 60rem) {
+          .install-steps {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: var(--s6);
+            align-items: start;
+          }
+        }
+        .step-num {
+          font-size: var(--text-sm);
+          font-weight: 700;
+          color: var(--accent-deep);
+          font-variant-numeric: tabular-nums;
+        }
+        .step h3 {
+          font-size: 1.0625rem;
+          margin: var(--s2) 0 var(--s2);
+        }
+        .step p {
+          margin: 0 0 var(--s3);
+          color: var(--ink-2);
+          font-size: 0.9375rem;
+        }
+        .code-block {
+          position: relative;
+          background: oklch(0.135 0.016 232);
+          color: var(--ink);
+          border: 1px solid var(--line);
+          border-radius: var(--r-md);
+          padding: var(--s4) var(--s4) var(--s4) var(--s5);
+        }
+        .code-block pre {
+          margin: 0;
+          font-family: var(--font-mono);
+          font-size: 0.8125rem;
+          line-height: 1.6;
+          overflow-x: auto;
+          padding-right: 10rem;
+        }
+        .code-block .copy-btn {
+          position: absolute;
+          top: var(--s2);
+          right: var(--s2);
+          min-height: 36px;
+          padding: var(--s1) var(--s3);
+          border-radius: var(--r-sm);
+          border: 1px solid color-mix(in oklch, var(--ink) 30%, transparent);
+          background: transparent;
+          color: var(--ink);
+          font-size: var(--text-sm);
+          font-weight: 600;
+          cursor: pointer;
+          display: inline-flex;
+          gap: 6px;
+          align-items: center;
+        }
+        .code-block .copy-btn:hover {
+          background: color-mix(in oklch, var(--ink) 12%, transparent);
+        }
+        .code-block .copy-btn svg {
+          width: 15px;
+          height: 15px;
+        }
+
+        .site-footer {
+          border-top: 1px solid var(--line);
+          padding: var(--s10) 0 calc(var(--s12) + env(safe-area-inset-bottom));
+        }
+        .footer-inner {
+          display: flex;
+          flex-wrap: wrap;
+          gap: var(--s4) var(--s8);
+          align-items: center;
+          justify-content: space-between;
+        }
+        .footer-line {
+          color: var(--ink-2);
+          font-size: var(--text-sm);
+          margin: 0;
+        }
+        .footer-nav {
+          display: flex;
+          gap: var(--s4);
+          flex-wrap: wrap;
+        }
+        .footer-nav a {
+          color: var(--ink-2);
+          font-size: var(--text-sm);
+          text-decoration: none;
+        }
+        .footer-nav a:hover {
+          color: var(--ink);
+          text-decoration: underline;
+        }
+
+        /* mobile bottom tab bar (native pattern, replaces stacked desktop nav) */
+        .tabbar {
+          display: none;
+        }
+        @media (max-width: 720px) {
+          .tabbar {
+            display: flex;
+            position: fixed;
+            inset-inline: 0;
+            bottom: 0;
+            z-index: 55;
+            background: color-mix(in oklch, var(--surface) 90%, transparent);
+            -webkit-backdrop-filter: blur(14px) saturate(1.3);
+            backdrop-filter: blur(14px) saturate(1.3);
+            border-top: 1px solid var(--line);
+            padding: var(--s1) var(--s2)
+              calc(var(--s1) + env(safe-area-inset-bottom));
+            transition: transform var(--ease-state);
+          }
+          body:has(#queryInput:focus) .tabbar {
+            transform: translateY(110%);
+          }
+          .tabbar a {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            padding: var(--s2) 0 var(--s1);
+            color: var(--ink-2);
+            text-decoration: none;
+            font-size: var(--text-micro);
+            font-weight: 600;
+            border-radius: var(--r-sm);
+            min-height: 48px;
+            justify-content: center;
+          }
+          .tabbar a svg {
+            width: 21px;
+            height: 21px;
+          }
+          .tabbar a:active {
+            opacity: 0.75;
+          }
+          .site-footer {
+            padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+          }
+        }
+        @supports not (corner-shape: squircle) {
+          .gui,
+          .quote-card {
+            border-radius: var(--r-lg);
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip-link" href="#try">Skip to the qany demo</a>
+
+    <!-- one inline icon set: 24 grid, 1.8 stroke, centered by eye -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol
+          id="i-search"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        >
+          <circle cx="10.5" cy="10.5" r="6.5" />
+          <path d="M15.3 15.3 21 21" />
+        </symbol>
+        <symbol
+          id="i-fetch"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M12 3v11m0 0 4-4m-4 4-4-4" />
+          <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+        </symbol>
+        <symbol
+          id="i-docs"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M5 3h11l3 3v15H5z" />
+          <path d="M16 3v3h3M9 9h6M9 13h6M9 17h4" />
+        </symbol>
+        <symbol
+          id="i-copy"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        >
+          <rect x="9" y="9" width="11" height="11" rx="2" />
+          <path d="M5 15V6a2 2 0 0 1 2-2h9" />
+        </symbol>
+        <symbol
+          id="i-check"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M4 12.5 9.5 18 20 6.5" />
+        </symbol>
+        <symbol id="i-quote" viewBox="0 0 24 24" fill="currentColor">
+          <path
+            d="M10 7H6a3 3 0 0 0-3 3v7h7v-7H6.5A2.5 2.5 0 0 1 9 7.5V7h1Zm11 0h-4a3 3 0 0 0-3 3v7h7v-7h-3.5A2.5 2.5 0 0 1 20 7.5V7h1Z"
+          />
+        </symbol>
+        <symbol
+          id="i-link"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        >
+          <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 1 0-5.6-5.6L12 7.2" />
+          <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 1 0 5.6 5.6L12 16.8" />
+        </symbol>
+        <symbol
+          id="i-alert"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M12 4 2.5 20h19L12 4Z" />
+          <path d="M12 10v4.5M12 17.3v.2" />
+        </symbol>
+        <symbol
+          id="i-route"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="5" cy="19" r="2.5" />
+          <circle cx="19" cy="5" r="2.5" />
+          <path
+            d="M7.5 19H14a4 4 0 0 0 0-8H9a4 4 0 0 1 0-6h2.5"
+            stroke-dasharray="3 3"
+          />
+        </symbol>
+        <symbol
+          id="i-layers"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        >
+          <path d="m12 3 9 5-9 5-9-5 9-5Z" />
+          <path d="m3 13 9 5 9-5" />
+        </symbol>
+        <symbol
+          id="i-play"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+        >
+          <path d="M7 4.5v15l13-7.5-13-7.5Z" />
+        </symbol>
+        <symbol
+          id="i-x"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+        >
+          <path d="M6 6l12 12M18 6 6 18" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <a class="brand" href="#top" aria-label="qany home">
+          <svg viewBox="0 0 64 64" role="img" aria-label="qany logo">
+            <path
+              fill="currentColor"
+              fill-rule="evenodd"
+              d="M28 6H52V53L44 57V46H28A16 16 0 0 1 12 30V22A16 16 0 0 1 28 6ZM28 14H36A8 8 0 0 1 44 22V30A8 8 0 0 1 36 38H28A8 8 0 0 1 20 30V22A8 8 0 0 1 28 14Z"
+            />
+          </svg>
+        </a>
+        <nav class="site-nav" aria-label="Sections">
+          <a href="#routing">How it routes</a>
+          <a href="#sources">Sources</a>
+          <a href="#install">Install</a>
+          <a
+            href="https://github.com/QexleOSS/qany"
+            target="_blank"
+            rel="noreferrer"
+            >GitHub</a
+          >
+        </nav>
+        <a
+          class="btn btn-primary btn-mini"
+          href="#install"
+          style="margin-inline-start: auto"
+          >Get qany</a
+        >
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div>
+            <h1>Ask the web and get the exact sentence.</h1>
+            <p class="lede">
+              qany searches, fetches, and reads official docs from 1
+              zero-dependency binary. No API keys/accounts/cache. Answers copy
+              sentences from live pages word for word and cite the source.
+            </p>
+            <div class="hero-ctas">
+              <a class="btn btn-primary" href="#try" id="heroTry"
+                >Try qany in your browser</a
+              >
+              <a class="btn btn-ghost" href="#install">Install it</a>
+            </div>
+          </div>
+
+          <div class="gui" id="try" aria-label="Interactive qany demo">
+            <div class="gui-top">
+              <span class="prompt-line"
+                ><span class="qmark">$</span>
+                <span id="promptLine">qany</span></span
+              >
+            </div>
+
+            <form class="gui-body" id="guiForm" autocomplete="off">
+              <p class="gui-label" id="queryLabel">
+                Ask anything, or paste a URL.
+              </p>
+
+              <div class="query-row">
+                <div class="query-field">
+                  <span class="chev" aria-hidden="true">&gt;</span>
+                  <input
+                    id="queryInput"
+                    type="text"
+                    size="1"
+                    aria-labelledby="queryLabel"
+                    placeholder="where did yazidis originate"
+                    inputmode="search"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    enterkeyhint="search"
+                    required
+                  />
+                </div>
+                <button class="btn btn-primary" type="submit" id="runBtn">
+                  Run qany
+                </button>
+              </div>
+
+              <div class="mode-seg" role="group" aria-label="Force a mode">
+                <button type="button" data-mode="auto" aria-pressed="true">
+                  Auto
+                </button>
+                <button type="button" data-mode="search" aria-pressed="false">
+                  <svg><use href="#i-search" /></svg>Search
+                </button>
+                <button type="button" data-mode="fetch" aria-pressed="false">
+                  <svg><use href="#i-fetch" /></svg>Fetch
+                </button>
+                <button type="button" data-mode="docs" aria-pressed="false">
+                  <svg><use href="#i-docs" /></svg>Docs
+                </button>
+              </div>
+
+              <div
+                class="output"
+                id="output"
+                role="log"
+                aria-live="polite"
+                aria-label="qany output"
+              ></div>
+
+              <div class="gui-foot">
+                <div class="history" id="historyWrap" hidden>
+                  <span>Recent:</span
+                  ><span id="historyList" style="display: contents"></span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-mini"
+                    id="clearHistory"
+                  >
+                    Clear history
+                  </button>
+                </div>
+                <p class="kbd-hint" style="margin: 0">
+                  <kbd>/</kbd> focuses the prompt · <kbd>⌘↵</kbd> runs ·
+                  <kbd>esc</kbd> clears
+                </p>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="routing">
+        <div class="wrap">
+          <h2>Nothing to memorise:</h2>
+          <p class="sub">
+            qany reads what you typed and routes it. A URL gets fetched,
+            <code class="mono">docs</code> goes to official documentation, and
+            everything else is a search. The explicit forms (<code class="mono"
+              >qany search …</code
+            >, <code class="mono">qany fetch …</code>,
+            <code class="mono">qany docs …</code>) always work too.
+          </p>
+          <div class="mode-rows">
+            <div class="mode-row">
+              <span class="mode-cmd"
+                ><span class="p">$</span> qany where did yazidis originate</span
+              >
+              <div>
+                <h3>Search: answer first, sources after</h3>
+                <p>
+                  Federated results from Brave, Marginalia, and Wikipedia, fused
+                  by reciprocal rank. The best-matching verbatim sentence from
+                  the top fetched pages leads, with citations.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-mini"
+                data-fill="where did yazidis originate"
+                data-mode-force="search"
+              >
+                Try this search
+              </button>
+            </div>
+            <div class="mode-row">
+              <span class="mode-cmd"
+                ><span class="p">$</span> qany
+                https://github.com/ziglang/zig</span
+              >
+              <div>
+                <h3>Fetch: readable page text</h3>
+                <p>
+                  Boilerplate stripped to readable text. GitHub repo URLs return
+                  the README and <code>/blob/</code> URLs return the raw file.
+                  If a live fetch is refused, qany falls back to the Wayback
+                  Machine snapshot.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-mini"
+                data-fill="https://github.com/ziglang/zig"
+                data-mode-force="fetch"
+              >
+                Try this fetch
+              </button>
+            </div>
+            <div class="mode-row">
+              <span class="mode-cmd"
+                ><span class="p">$</span> qany docs python 3.11 asyncio
+                gather</span
+              >
+              <div>
+                <h3>Docs: name a version, get that version</h3>
+                <p>
+                  Name a version and that version wins.
+                  <code>qany docs python 3.11 asyncio gather</code> searches the
+                  3.11 docs, not the latest. Leave the version out, as in
+                  <code>qany docs zig http client</code>, and
+                  <code>/latest/</code> and <code>/stable/</code> URLs come
+                  first while old versioned paths drop. Known ecosystems are
+                  also probed for <code>llms-full.txt</code>.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-ghost btn-mini"
+                data-fill="docs python 3.11 asyncio gather"
+                data-mode-force="docs"
+              >
+                Try this docs query
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="verbatim">
+        <div class="wrap">
+          <h2>qany copies answers from live pages.</h2>
+          <p class="sub">
+            You can check an extractive answer against its source. qany copies
+            the sentence and states whether a second source agrees.
+          </p>
+          <div class="verbatim-grid">
+            <ul class="points">
+              <li>
+                <div>
+                  <h3>Copied from the page</h3>
+                  <p>
+                    qany scores sentences from the top 3 fetched pages against
+                    your query. The winner prints as written, word for word,
+                    numbered to its source.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>Corroboration needs 2 sources</h3>
+                  <p>
+                    The label appears only when the winning sentence’s key terms
+                    also show up in another independent source. Otherwise qany
+                    says "not corroborated" and still shows its work.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>Every claim carries its source</h3>
+                  <p>
+                    Citations point at the ranked list below the answer. Open
+                    one and compare.
+                  </p>
+                </div>
+              </li>
+            </ul>
+            <figure class="quote-card" style="margin: 0">
+              <div class="answer-label" style="margin-bottom: var(--s3)">
+                <svg><use href="#i-check" /></svg
+                ><span
+                  >Sample answer, verbatim from its sources, corroborated by 1
+                  other source:</span
+                >
+              </div>
+              <blockquote>
+                "Yazidi faith originated in northern Iraq, centred on the shrine
+                of Lalish and the villages around Mount Sinjar."
+                <a class="cite" href="#try" aria-label="Source 1">[1]</a>
+              </blockquote>
+              <figcaption class="srcs">
+                <span><span class="n">1</span>Yazidis: en.wikipedia.org</span>
+                <span><span class="n">2</span>Yazidi: britannica.com</span>
+              </figcaption>
+              <p
+                style="
+                  color: var(--ink-3);
+                  font-size: var(--text-sm);
+                  margin: var(--s4) 0 0;
+                "
+              >
+                Sample output in qany format. Run the demo above for live text.
+              </p>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="sources">
+        <div class="wrap">
+          <h2>All 3 sources are optional.</h2>
+          <p class="sub">
+            qany queries existing keyless engines live and fuses what comes
+            back. It holds no index of its own. Block 1 source and you still get
+            results from the others.
+          </p>
+          <div
+            class="src-table"
+            role="table"
+            aria-label="Search sources and their limits"
+          >
+            <div class="src-row" role="row">
+              <div class="src-name" role="cell">
+                Brave<span class="host">search.brave.com</span>
+              </div>
+              <div class="src-role" role="cell">
+                Web index: the primary source
+              </div>
+              <p class="src-note" role="cell">
+                Can return 429 to stdlib-TLS clients from flagged IPs. qany
+                sends a candid declared User-Agent.
+              </p>
+            </div>
+            <div class="src-row" role="row">
+              <div class="src-name" role="cell">
+                Marginalia<span class="host">api2.marginalia-search.com</span>
+              </div>
+              <div class="src-role" role="cell">
+                Independent small-web index
+              </div>
+              <p class="src-note" role="cell">
+                HTML search needs no key and always runs. The api2 JSON API runs
+                only if you set <code>MARGINALIA_API_KEY</code> (free) and want
+                it on your own quota.
+              </p>
+            </div>
+            <div class="src-row" role="row">
+              <div class="src-name" role="cell">
+                Wikipedia<span class="host">en.wikipedia.org</span>
+              </div>
+              <div class="src-role" role="cell">Structured facts</div>
+              <p class="src-note" role="cell">
+                Proper first-paragraph extracts. The browser demo above can
+                reach this source 99% of the time.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="install">
+        <div class="wrap">
+          <h2>Install qany</h2>
+          <p class="sub">Pick a prebuilt binary or your package manager.</p>
+          <div class="install-steps">
+            <div class="step">
+              <span class="step-num">1</span>
+              <h3>Pick one command</h3>
+              <div class="code-block">
+                <pre>
+curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
+irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex</pre>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
+irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex"
+                  aria-label="Copy install commands"
+                  title="Copy install commands"
+                >
+                  <svg><use href="#i-copy" /></svg>
+                </button>
+              </div>
+              <p style="margin-top: var(--s3)">
+                Linux and macOS use the first line. Windows PowerShell uses the
+                second. Prebuilt binaries for all six targets are on the
+                <a
+                  href="https://github.com/QexleOSS/qany/releases"
+                  target="_blank"
+                  rel="noreferrer"
+                  >Releases page</a
+                >.
+              </p>
+            </div>
+            <div class="step">
+              <span class="step-num">2</span>
+              <h3>Or use your package manager</h3>
+              <div class="code-block">
+                <pre>
+npm i -g qany
+pnpm add -g qany
+bun i -g qany
+yarn global add qany</pre>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="npm i -g qany
+pnpm add -g qany
+bun i -g qany
+yarn global add qany"
+                  aria-label="Copy install commands"
+                  title="Copy install commands"
+                >
+                  <svg><use href="#i-copy" /></svg>
+                </button>
+              </div>
+              <p style="margin-top: var(--s3)">
+                Needs Node 18 or newer at install time. On first run qany
+                downloads the binary for your OS and architecture.
+              </p>
+            </div>
+            <div class="step">
+              <span class="step-num">3</span>
+              <h3>Or build from source</h3>
+              <div class="code-block">
+                <pre>zig build-exe -O ReleaseFast main.zig -femit-bin=qany</pre>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="zig build-exe -O ReleaseFast main.zig -femit-bin=qany"
+                  aria-label="Copy build command"
+                  title="Copy build command"
+                >
+                  <svg><use href="#i-copy" /></svg>
+                </button>
+              </div>
+              <p style="margin-top: var(--s3)">
+                Clone
+                <a
+                  href="https://github.com/QexleOSS/qany"
+                  target="_blank"
+                  rel="noreferrer"
+                  >github.com/QexleOSS/qany</a
+                >
+                and install
+                <a href="https://ziglang.org/download/" rel="noreferrer"
+                  >Zig 0.17.1</a
+                >
+                first. One file, standard library only. Put the binary on your
+                PATH and <code class="mono">qany …</code> works from any
+                terminal, agent, or script.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <a class="brand" href="#top" aria-label="qany home">
+          <span class="brand-tile" aria-hidden="true"
+            ><svg viewBox="0 0 64 64">
+              <path
+                fill="currentColor"
+                fill-rule="evenodd"
+                d="M28 6H52V53L44 57V46H28A16 16 0 0 1 12 30V22A16 16 0 0 1 28 6ZM28 14H36A8 8 0 0 1 44 22V30A8 8 0 0 1 36 38H28A8 8 0 0 1 20 30V22A8 8 0 0 1 28 14Z"
+              /></svg
+          ></span>
+          qany
+        </a>
+        <p class="footer-line">
+          One Zig file, stdlib only.. Nothing to sign up for, nothing to
+          configure.
+        </p>
+        <nav class="footer-nav" aria-label="Footer">
+          <a href="#try">Try it</a><a href="#routing">Routing</a
+          ><a href="#sources">Sources</a><a href="#install">Install</a
+          ><a
+            href="https://github.com/QexleOSS/qany"
+            target="_blank"
+            rel="noreferrer"
+            >GitHub</a
+          >
+        </nav>
+      </div>
+    </footer>
+
+    <nav class="tabbar" aria-label="Sections">
+      <a href="#try"
+        ><svg><use href="#i-play" /></svg>Try</a
+      >
+      <a href="#routing"
+        ><svg><use href="#i-route" /></svg>Routing</a
+      >
+      <a href="#sources"
+        ><svg><use href="#i-layers" /></svg>Sources</a
+      >
+      <a href="#install"
+        ><svg><use href="#i-fetch" /></svg>Install</a
+      >
+    </nav>
+
+    <script>
+      "use strict";
+      const $ = (s, r = document) => r.querySelector(s);
+      const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+      const reducedMotion = matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const input = $("#queryInput"),
+        form = $("#guiForm"),
+        output = $("#output"),
+        promptLine = $("#promptLine"),
+        runBtn = $("#runBtn");
+
+      /* routing (mirrors qany.zig) */
+      let forcedMode = "auto";
+      function looksLikeUrl(s) {
+        const t = s.trim();
+        if (!t || /\s/.test(t)) return false;
+        if (/^(https?:\/\/|www\.)/i.test(t)) return true;
+        const host = t.split("/")[0];
+        const dot = host.lastIndexOf(".");
+        return (
+          dot > 0 &&
+          dot < host.length - 1 &&
+          /^[a-z]+$/i.test(host.slice(dot + 1)) &&
+          /^[a-z0-9]/i.test(t)
+        );
+      }
+      function detectMode(raw) {
+        const q = raw.trim();
+        if (!q) return "search";
+        if (/^(docs?|documentation)\s+/i.test(q)) return "docs";
+        if (/^\S+\s+(docs?|documentation)(\s|$)/i.test(q)) return "docs";
+        if (looksLikeUrl(q)) return "fetch";
+        return "search";
+      }
+      function modeFor(raw) {
+        return forcedMode === "auto" ? detectMode(raw) : forcedMode;
+      }
+      function updateRoute() {
+        promptLine.textContent = input.value.trim()
+          ? "qany " + input.value.trim().slice(0, 48)
+          : "qany";
+      }
+      $$(".mode-seg [data-mode]").forEach((b) =>
+        b.addEventListener("click", () => {
+          forcedMode = b.dataset.mode;
+          $$(".mode-seg [data-mode]").forEach((x) =>
+            x.setAttribute("aria-pressed", String(x === b)),
+          );
+          updateRoute();
+        }),
+      );
+      function setForcedMode(m) {
+        forcedMode = m;
+        $$(".mode-seg [data-mode]").forEach((x) =>
+          x.setAttribute("aria-pressed", String(x.dataset.mode === m)),
+        );
+        updateRoute();
+      }
+      input.addEventListener("input", updateRoute);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          input.value = "";
+          updateRoute();
+        }
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          form.requestSubmit();
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (
+          e.key === "/" &&
+          !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey
+        ) {
+          e.preventDefault();
+          $("#try").scrollIntoView({
+            behavior: reducedMotion ? "auto" : "smooth",
+            block: "center",
+          });
+          input.focus();
+        }
+      });
+
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const truncW = (s, n) =>
+        s.length <= n ? s : s.slice(0, s.lastIndexOf(" ", n) || n).trim();
+      const hostOf = (u) => {
+        try {
+          return new URL(
+            u.startsWith("http") ? u : "https://" + u,
+          ).hostname.replace(/^www\./, "");
+        } catch {
+          return u;
+        }
+      };
+      async function copyText(text, btn) {
+        let ok = false;
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.append(ta);
+          ta.select();
+          try {
+            ok = document.execCommand("copy");
+          } catch {}
+          ta.remove();
+        }
+        if (btn) {
+          const label = btn.querySelector("span:last-child");
+          if (label) {
+            const old = label.textContent;
+            label.textContent = ok ? "Copied" : "Select & copy";
+            btn.classList.add("copied");
+            setTimeout(() => {
+              label.textContent = old;
+              btn.classList.remove("copied");
+            }, 1600);
+          } else {
+            /* icon-only: swap the glyph, never the size */
+            const use = btn.querySelector("use");
+            const prev = use && use.getAttribute("href");
+            if (use && prev) {
+              use.setAttribute("href", "#i-check");
+              setTimeout(() => use.setAttribute("href", prev), 1600);
+            }
+            btn.classList.add("copied");
+            setTimeout(() => btn.classList.remove("copied"), 1600);
+          }
+        }
+        return ok;
+      }
+      function commandFor(raw) {
+        const q = raw.trim();
+        return q ? "qany " + q : "qany <query>";
+      }
+
+      let history = [];
+      try {
+        history = JSON.parse(localStorage.getItem("qany-history") || "[]");
+      } catch {}
+      function renderHistory() {
+        const wrap = $("#historyWrap"),
+          list = $("#historyList");
+        wrap.hidden = !history.length;
+        list.innerHTML = "";
+        history.slice(0, 6).forEach((h) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "chip";
+          b.textContent = h;
+          b.title = h;
+          b.addEventListener("click", () => {
+            input.value = h;
+            updateRoute();
+            run(h);
+          });
+          list.append(b);
+        });
+      }
+      function pushHistory(q) {
+        history = [
+          q,
+          ...history.filter((h) => h.toLowerCase() !== q.toLowerCase()),
+        ].slice(0, 6);
+        try {
+          localStorage.setItem("qany-history", JSON.stringify(history));
+        } catch {}
+        renderHistory();
+      }
+      $("#clearHistory").addEventListener("click", () => {
+        history = [];
+        try {
+          localStorage.removeItem("qany-history");
+        } catch {}
+        renderHistory();
+      });
+      renderHistory();
+
+      function setBusy(b) {
+        output.setAttribute("aria-busy", String(b));
+        runBtn.toggleAttribute("disabled", b);
+      }
+      function skeletonHTML() {
+        return `<div aria-hidden="true">
+    <div class="skel skel-line" style="width:42%"></div>
+    <div class="skel skel-line" style="width:88%"></div>
+    <div class="skel skel-line" style="width:64%"></div>
+    <div class="skel-row"><div class="skel skel-line" style="width:55%"></div><div class="skel skel-line" style="width:92%"></div></div>
+    <div class="skel-row"><div class="skel skel-line" style="width:48%"></div><div class="skel skel-line" style="width:85%"></div></div>
+  </div>
+  <p class="note"><span>Fetching live sources…</span></p>`;
+      }
+      function resultsHTML(results) {
+        return `<ol class="results">${results
+          .map(
+            (r, i) => `
+    <li>
+      <a class="result-title" href="${esc(r.url)}" target="_blank" rel="noreferrer">${i + 1}. ${esc(r.title)}</a>
+      <span class="result-meta">${esc(hostOf(r.url))}</span>
+      ${r.snippet ? `<p class="result-snip">${esc(r.snippet)}</p>` : ""}
+      <span class="result-meta">${esc(r.url)}</span>
+    </li>`,
+          )
+          .join("")}</ol>`;
+      }
+      function citeLinks(nums) {
+        return nums
+          .map(
+            (n) =>
+              `<a class="cite" href="#result-${n}" aria-label="Source ${n}">[${n}]</a>`,
+          )
+          .join("");
+      }
+      function answerHTML(data) {
+        const label =
+          data.corroborated === null
+            ? data.label
+            : data.corroborated
+              ? `Answer, verbatim from its sources, corroborated by ${data.support || 1} other source${data.support === 1 ? "" : "s"}:`
+              : `Answer, verbatim from the top source <span class="plain">(not corroborated)</span>:`;
+        const icon = data.corroborated ? "#i-check" : "#i-quote";
+        return `<div class="answer">
+    <p class="answer-label"><svg><use href="${icon}"/></svg><span>${label}</span></p>
+    <p class="answer-sentence"><span class="sweep${reducedMotion ? "" : " go"}">${esc(data.answer)}${citeLinks(data.cites)}</span></p>
+  </div>`;
+      }
+      function liveNoteHTML(data) {
+        const bits = [];
+        if (data.liveFrom)
+          bits.push(`Live from ${esc(data.liveFrom)} in your browser.`);
+        if (data.demo)
+          bits.push(
+            `<strong>Sample output</strong> in qany format. The sentences are examples. The binary quotes live pages.`,
+          );
+        bits.push(
+          `Full live run (Brave + Marginalia + Wikipedia): <code>${esc(commandFor(data.raw))}</code>`,
+        );
+        return `<p class="note"><span>${bits.join(" ")}</span></p>`;
+      }
+      function setOutput(html, wire) {
+        const apply = () => {
+          output.innerHTML = html;
+          if (wire) wire();
+        };
+        if (document.startViewTransition && !reducedMotion)
+          document.startViewTransition(apply);
+        else apply();
+      }
+      function renderSearch(data) {
+        setOutput(
+          `
+    <div class="out-head">
+      <h3 class="out-title">${esc(data.raw)}</h3>
+      <div class="out-actions">
+        ${data.answer ? `<button type="button" class="btn btn-ghost btn-mini" id="copyAnswer"><svg><use href="#i-copy"/></svg><span>Copy answer</span></button>` : ""}
+      </div>
+    </div>
+    ${data.answer ? answerHTML(data) : ""}
+    ${resultsHTML(data.results)}
+    ${liveNoteHTML(data)}`,
+          () => wireOutputActions(data),
+        );
+      }
+      function renderFetch(data) {
+        setOutput(
+          `
+    <div class="out-head">
+      <h3 class="out-title">${esc(data.title || data.raw)}</h3>
+      <div class="out-actions">
+        <button type="button" class="btn btn-ghost btn-mini" id="copyFetch"><svg><use href="#i-copy"/></svg><span>Copy text</span></button>
+      </div>
+    </div>
+    <pre class="fetch-text">${esc(data.text)}</pre>
+    ${data.truncated ? `<p class="note"><span>Truncated here. The binary prints up to 20,000 characters: <code>${esc(commandFor(data.raw))}</code></span></p>` : ""}
+    ${liveNoteHTML(data)}`,
+          () => wireOutputActions(data),
+        );
+      }
+      function renderError(data) {
+        setOutput(
+          `
+    <div class="error-box" style="display:grid;gap:var(--s3)">
+      <p class="answer-label" style="margin:0"><svg><use href="#i-alert"/></svg><span>${esc(data.title)}</span></p>
+      <p style="margin:0;color:var(--ink-2)">${data.body}</p>
+      <div style="display:flex;gap:var(--s2);flex-wrap:wrap">
+        <button type="button" class="btn btn-ghost btn-mini" id="copyCmd"><svg><use href="#i-copy"/></svg><span>Copy the terminal command</span></button>
+        ${data.retryDemo ? `<button type="button" class="btn btn-ghost btn-mini" id="retryDemo">Show a labelled sample instead</button>` : ""}
+      </div>
+    </div>`,
+          () => wireOutputActions(data),
+        );
+      }
+      function wireOutputActions(data) {
+        const cc = $("#copyCmd", output);
+        if (cc)
+          cc.addEventListener("click", () =>
+            copyText(commandFor(data.raw), cc),
+          );
+        const ca = $("#copyAnswer", output);
+        if (ca)
+          ca.addEventListener("click", () =>
+            copyText(
+              data.answer +
+                "\n\n" +
+                data.results
+                  .map((r, i) => `[${i + 1}] ${r.title}: ${r.url}`)
+                  .join("\n"),
+              ca,
+            ),
+          );
+        const cf = $("#copyFetch", output);
+        if (cf) cf.addEventListener("click", () => copyText(data.text, cf));
+        const rd = $("#retryDemo", output);
+        if (rd)
+          rd.addEventListener("click", () =>
+            run(data.raw, { forceDemo: true }),
+          );
+      }
+
+      /* live sources: browser-reachable subset */
+      async function liveWikiSearch(query) {
+        const u =
+          "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json&origin=*&gsrsearch=" +
+          encodeURIComponent(query);
+        const res = await fetch(u);
+        if (!res.ok) throw new Error("wiki " + res.status);
+        const json = await res.json();
+        const pages = Object.values(json?.query?.pages || {}).sort(
+          (a, b) => a.index - b.index,
+        );
+        return pages.map((p) => ({
+          title: p.title,
+          url:
+            "https://en.wikipedia.org/wiki/" +
+            encodeURIComponent(p.title.replace(/ /g, "_")),
+          snippet: truncW((p.extract || "").replace(/\s+/g, " ").trim(), 280),
+          extract: (p.extract || "").replace(/\s+/g, " ").trim(),
+        }));
+      }
+      function wikiAnswer(results, query) {
+        const top = results[0];
+        if (!top) return null;
+        const sents = top.extract.match(/[^.!?]+[.!?]+/g) || [];
+        const terms = query
+          .toLowerCase()
+          .split(/\W+/)
+          .filter((w) => w.length >= 5);
+        const scored = sents
+          .map((s) => ({
+            s: s.trim(),
+            n: terms.filter((t) => s.toLowerCase().includes(t)).length,
+          }))
+          .filter((x) => x.s.length >= 35);
+        scored.sort((a, b) => b.n - a.n);
+        const best = scored[0]?.s || truncW(top.extract, 300);
+        if (!best) return null;
+        const salient = best
+          .toLowerCase()
+          .split(/\W+/)
+          .filter((w) => w.length >= 5 && !terms.includes(w));
+        const secondText = (results[1]?.extract || "").toLowerCase();
+        const support =
+          salient.length >= 2 &&
+          secondText &&
+          salient.filter((t) => secondText.includes(t)).length >=
+            Math.max(2, salient.length / 2)
+            ? 1
+            : 0;
+        const cites = support ? [1, 2] : [1];
+        return {
+          answer: best,
+          corroborated: !!support,
+          support,
+          cites,
+          label: null,
+        };
+      }
+      /* html -> text, mirroring qany.zig's boilerplate strip */
+      function htmlToText(html, baseUrl) {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        doc
+          .querySelectorAll(
+            "script,style,head,nav,header,footer,noscript,svg,form,button,iframe,select,dialog",
+          )
+          .forEach((el) => el.remove());
+        const region =
+          doc.querySelector("main") ||
+          (doc.querySelectorAll("article").length <= 2
+            ? doc.querySelector("article")
+            : doc.body) ||
+          doc.body;
+        const text = (region.innerText || region.textContent || "")
+          .replace(/[ \t]+/g, " ")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
+        return { title: doc.title || "", text };
+      }
+      async function fetchT(url, ms = 6000) {
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), ms);
+        try {
+          return await fetch(url, { signal: ctl.signal });
+        } finally {
+          clearTimeout(t);
+        }
+      }
+      async function liveFetch(rawUrl) {
+        const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl;
+        const res = await fetchT(url);
+        if (!res.ok) throw new Error("fetch " + res.status);
+        const html = await res.text();
+        if (!/<(html|body)[\s>]/i.test(html.slice(0, 4096)))
+          return { title: "", text: html.slice(0, 20000) };
+        const out = htmlToText(html, url);
+        return { ...out, text: out.text.slice(0, 20000) };
+      }
+      async function waybackFetch(rawUrl) {
+        const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl;
+        const avail = await (
+          await fetchT(
+            "https://archive.org/wayback/available?url=" +
+              encodeURIComponent(url),
+          )
+        ).json();
+        const ts = avail?.archived_snapshots?.closest?.timestamp;
+        if (!ts) throw new Error("no snapshot");
+        const res = await fetchT(`https://web.archive.org/web/${ts}id_/${url}`);
+        if (!res.ok) throw new Error("snapshot " + res.status);
+        const out = htmlToText(await res.text(), url);
+        return { ...out, text: out.text.slice(0, 20000), viaWayback: true };
+      }
+
+      /* sample data: format demo only, not live results */
+      const SAMPLES = [
+        {
+          match: (q) => /yazidi/i.test(q),
+          mode: "search",
+          data: (raw) => ({
+            raw,
+            demo: true,
+            corroborated: true,
+            support: 1,
+            answer:
+              "Yazidi faith originated in northern Iraq, centred on the shrine of Lalish and the villages around Mount Sinjar.",
+            cites: [1, 2],
+            results: [
+              {
+                title: "Yazidis",
+                url: "https://en.wikipedia.org/wiki/Yazidis",
+                snippet:
+                  "Ethnoreligious group originating in northern Mesopotamia; beliefs centred on Lalish and Mount Sinjar.",
+              },
+              {
+                title: "Yazidi",
+                url: "https://www.britannica.com/topic/Yazidi",
+                snippet:
+                  "Members of an ethno-religious community in northern Iraq and Syria.",
+              },
+            ],
+          }),
+        },
+        {
+          match: (q) =>
+            /zig/i.test(q) &&
+            /\bhttp\b/i.test(q) &&
+            !looksLikeUrl(q) &&
+            !/\d+\.\d+/.test(q),
+          mode: "docs",
+          data: (raw) => ({
+            raw,
+            demo: true,
+            corroborated: null,
+            label: "Docs, latest version, verbatim from ziglang.org:",
+            answer:
+              "Create a client with std.http.Client, then call fetch with a .location URL and a response writer to read the body.",
+            cites: [1],
+            results: [
+              {
+                title: "HTTP client: Zig Learn",
+                url: "https://ziglang.org/learn/http-client/",
+                snippet:
+                  "std.http.Client: fetch, headers, redirects, and response writers.",
+              },
+              {
+                title: "std.http.Client: Zig standard library",
+                url: "https://ziglang.org/documentation/master/std/std/http/Client.zig",
+                snippet:
+                  "Reference for the HTTP client in the standard library.",
+              },
+            ],
+          }),
+        },
+        {
+          match: (q) => /github\.com\/ziglang\/zig/i.test(q),
+          mode: "fetch",
+          data: (raw) => ({
+            raw,
+            demo: true,
+            title: "github.com/ziglang/zig: README (sample)",
+            text: "# ziglang/zig\n\nZig is a general-purpose programming language and toolchain for maintaining robust, optimal and reusable software.\n\nZig focuses on: debugging, performance, safety, multitarget support, and C interop, with no hidden control flow, no preprocessor, and no garbage collection.\n\n… [sample truncated. The binary prints the full README]",
+            truncated: true,
+          }),
+        },
+      ];
+      const sampleFor = (q, mode) =>
+        SAMPLES.find(
+          (s) =>
+            s.match(q) &&
+            (s.mode === modeFor(q) || (mode !== "auto" && s.mode === mode)),
+        );
+
+      let runToken = 0;
+      async function run(raw, opts = {}) {
+        const q = (raw ?? input.value).trim();
+        if (!q) {
+          input.focus();
+          return;
+        }
+        const token = ++runToken;
+        const stale = () => token !== runToken;
+        const mode = modeFor(q);
+        pushHistory(q);
+        setOutput(skeletonHTML());
+        setBusy(true);
+        const sample = sampleFor(q, forcedMode);
+        try {
+          if (mode === "search") {
+            if (!opts.forceDemo && navigator.onLine) {
+              try {
+                const results = await liveWikiSearch(
+                  q.replace(/^(search)\s+/i, ""),
+                );
+                if (stale()) return;
+                if (results.length) {
+                  const a = wikiAnswer(results, q);
+                  renderSearch({
+                    raw: q,
+                    mode,
+                    results,
+                    liveFrom: "Wikipedia",
+                    ...(a || {}),
+                  });
+                  return;
+                }
+              } catch {}
+            }
+            if (stale()) return;
+            if (sample) {
+              renderSearch({ ...sample.data(q), mode });
+              return;
+            }
+            renderError({
+              raw: q,
+              title: "No results. Every reachable source came back empty.",
+              body: `The browser demo can reach Wikipedia. Brave and Marginalia need the binary. Run <code>qany ${esc(q)}</code> in a terminal for the full federated search.`,
+              retryDemo: false,
+            });
+          } else if (mode === "docs") {
+            const version = (q.match(/\d+\.\d+(?:\.\d+)?/) || [])[0];
+            if (!opts.forceDemo && navigator.onLine && !version) {
+              const eco = (q
+                .toLowerCase()
+                .match(/^(docs?\s+)?(zig|python|rust|go|typescript|mdn)/) ||
+                [])[2];
+              const host = {
+                zig: "ziglang.org",
+                python: "docs.python.org",
+                rust: "doc.rust-lang.org",
+                go: "pkg.go.dev",
+                typescript: "typescriptlang.org",
+                mdn: "developer.mozilla.org",
+              }[eco];
+              if (host) {
+                try {
+                  const res = await fetch(`https://${host}/llms-full.txt`);
+                  if (res.ok) {
+                    const text = await res.text();
+                    const topic = q.replace(
+                      /^(docs?\s+)?(zig|python|rust|go|typescript|mdn)\s+/i,
+                      "",
+                    );
+                    const terms = topic
+                      .toLowerCase()
+                      .split(/\W+/)
+                      .filter((w) => w.length >= 3);
+                    const sents =
+                      text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) || [];
+                    const hit = sents
+                      .map((s) => ({
+                        s: s.trim(),
+                        n: terms.filter((t) => s.toLowerCase().includes(t))
+                          .length,
+                      }))
+                      .filter((x) => x.n > 0 && x.s.length >= 35)
+                      .sort((a, b) => b.n - a.n)[0];
+                    if (stale()) return;
+                    if (hit) {
+                      renderSearch({
+                        raw: q,
+                        mode,
+                        demo: false,
+                        liveFrom: `${host}/llms-full.txt`,
+                        corroborated: null,
+                        label: `Docs, latest version, verbatim from https://${host}/llms-full.txt:`,
+                        answer: hit.s,
+                        cites: [1],
+                        results: [
+                          {
+                            title: `${host}: llms-full.txt`,
+                            url: `https://${host}/llms-full.txt`,
+                            snippet: truncW(hit.s, 280),
+                          },
+                        ],
+                      });
+                      return;
+                    }
+                  }
+                } catch {}
+              }
+            }
+            if (stale()) return;
+            if (sample) {
+              renderSearch({ ...sample.data(q), mode });
+              return;
+            }
+            renderError({
+              raw: q,
+              title: "Docs source unreachable from the browser.",
+              body: `${version ? `Version ${esc(version)} requested: the binary targets that exact version and will not substitute latest. ` : ""}The binary probes official <code>llms-full.txt</code> files and boosts /latest/ URLs. Browsers cannot read them because of CORS. Run <code>qany ${esc(q.startsWith("docs") ? q : "docs " + q)}</code> in a terminal.`,
+              retryDemo: !!sample,
+            });
+          } else {
+            if (!opts.forceDemo && navigator.onLine) {
+              try {
+                const page = await liveFetch(q);
+                if (stale()) return;
+                if (page.text.trim()) {
+                  renderFetch({
+                    raw: q,
+                    mode,
+                    title: page.title || q,
+                    text: page.text,
+                    truncated: page.text.length >= 19990,
+                    liveFrom: hostOf(q),
+                  });
+                  return;
+                }
+              } catch {
+                try {
+                  const page = await waybackFetch(q);
+                  if (stale()) return;
+                  if (page.text.trim()) {
+                    renderFetch({
+                      raw: q,
+                      mode,
+                      title: page.title || q,
+                      text: page.text,
+                      truncated: page.text.length >= 19990,
+                      liveFrom: "Wayback Machine snapshot",
+                    });
+                    return;
+                  }
+                } catch {}
+              }
+            }
+            if (stale()) return;
+            if (sample) {
+              renderFetch({ ...sample.data(q), mode });
+              return;
+            }
+            renderError({
+              raw: q,
+              title: "Could not fetch that page from the browser.",
+              body: `Most sites block cross-origin reads, and no snapshot was reachable either. The binary fetches the page and falls back to the Wayback Machine: <code>qany ${esc(q)}</code>`,
+              retryDemo: true,
+            });
+          }
+        } finally {
+          if (!stale()) setBusy(false);
+        }
+      }
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        run();
+      });
+      $$("[data-fill]").forEach((b) =>
+        b.addEventListener("click", () => {
+          input.value = b.dataset.fill;
+          if (b.dataset.modeForce) setForcedMode(b.dataset.modeForce);
+          updateRoute();
+          $("#try").scrollIntoView({
+            behavior: reducedMotion ? "auto" : "smooth",
+            block: "center",
+          });
+          setTimeout(
+            () => input.focus({ preventScroll: true }),
+            reducedMotion ? 0 : 350,
+          );
+          run(b.dataset.fill);
+        }),
+      );
+      $$("[data-copy]").forEach((b) =>
+        b.addEventListener("click", () => copyText(b.dataset.copy, b)),
+      );
+      $("#heroTry").addEventListener("click", () => {
+        const gui = $("#try");
+        gui.classList.add("attn");
+        setTimeout(() => gui.classList.remove("attn"), 1800);
+        setTimeout(
+          () => input.focus({ preventScroll: true }),
+          reducedMotion ? 0 : 400,
+        );
+      });
+      updateRoute();
+    </script>
+  </body>
+</html>

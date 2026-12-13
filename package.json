@@ -1,0 +1,22 @@
+{
+  "name": "qany",
+  "version": "0.1.0",
+  "description": "Zero-dependency keyless web search & fetch in one Zig binary",
+  "author": "Qexle",
+  "bin": {
+    "qany": "./qany.js"
+  },
+  "files": [
+    "qany.js"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QexleOSS/qany.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
