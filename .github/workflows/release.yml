@@ -46,7 +46,7 @@ jobs:
             main.zig -femit-bin="dist/stage/$BIN"
           cp README.md dist/stage/
           if [[ "$TARGET" == *windows* ]]; then
-            (cd dist/stage && zip -q "../qany-${VER}-${TARGET}.zip" .)
+            (cd dist/stage && zip -qr "../qany-${VER}-${TARGET}.zip" .)
           else
             tar -czf "dist/qany-${VER}-${TARGET}.tar.gz" -C dist/stage .
           fi
