@@ -1,6 +1,6 @@
 {
   "name": "@qexle/qany",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-dependency keyless web search & fetch in 1 Zig binary",
   "author": "Qexle",
   "license": "MIT",

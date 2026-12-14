@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
 ### Added
 
 - Interactive runs check GitHub for a newer release at most once a day and print a one-line update notice to stderr when one exists. The check compares the `latest` release with the version the release workflow stamps into the binary, throttles on the executable's mtime with no extra file (a read-only install checks every run) & downloads no binary. Source builds (`dev`), non-TTY runs, runs with `CI` set & `QANY_NO_UPDATE_CHECK=1` skip the check. The notice lives in the binary, so npm, `install.sh` & `install.ps1` installs all get it.
@@ -100,7 +102,8 @@ All notable changes to this project will be documented in this file. We follow [
 
 - Packaging in `.github/workflows/release.yml` uses `zip -qr` for Windows targets.
 
-[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/QexleOSS/qany/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/QexleOSS/qany/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/QexleOSS/qany/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/QexleOSS/qany/releases/tag/v0.1.0
