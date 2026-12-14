@@ -1,12 +1,4 @@
 #!/bin/sh
-# qany installer for Linux & macOS.
-#
-#   curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
-#
-# Overrides:
-#   QANY_REPO=owner/repo   GitHub repo releases are downloaded from (default: QexleOSS/qany)
-#   QANY_VERSION=v0.1.0    install this version instead of the latest
-#   QANY_INSTALL_DIR=dir   install dir (default: ~/.local/bin)
 
 set -eu
 
@@ -26,7 +18,6 @@ case "$arch" in
   *) echo "qany: unsupported arch '$arch' (build from source: zig build)" >&2; exit 1 ;;
 esac
 target="${arch_part}-${os_part}"
-# Linux CI builds are static musl binaries; the asset name carries that.
 asset_os="$os_part"
 [ "$os_part" = linux ] && asset_os=linux-musl
 
@@ -46,7 +37,6 @@ trap 'rm -rf "$tmp"' EXIT
 curl -fsSL -o "$tmp/$asset" "$url"
 tar -xzf "$tmp/$asset" -C "$tmp"
 
-# Best-effort checksum verification when sha256sum/shasum is available.
 if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1; then
   if curl -fsSL -o "$tmp/checksums.txt" \
        "https://github.com/$REPO/releases/download/$version/checksums.txt" 2>/dev/null; then

@@ -1,6 +1,5 @@
 name: release
 
-# A v* tag also publishes a GitHub Release — install.sh/install.ps1 download from it.
 on:
   push:
     branches: [main]
@@ -96,8 +95,6 @@ jobs:
           || gh release upload "$GITHUB_REF_NAME" ./* \
             --repo "$GITHUB_REPOSITORY" --clobber
 
-  # Binaries are fetched from the GitHub Release at install time, keeping this
-  # tarball tiny; needs NPM_TOKEN, otherwise skips and stays green.
   npm:
     needs: release
     if: startsWith(github.ref, 'refs/tags/v')

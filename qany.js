@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Launcher: the real qany is a native binary downloaded into ./vendor on
-// first run (no postinstall script). Forwards args and stdio.
-//
-// Overrides: QANY_REPO=owner/repo, QANY_VERSION=v0.1.0,
-//             QANY_TARBALL=/path/to/local.tar.gz (offline/test use)
 
 const fs = require("fs");
 const path = require("path");
@@ -51,7 +46,6 @@ async function ensureBinary() {
       const base = `https://github.com/${repo}/releases/download/${version}`;
       file = path.join(tmp, asset);
       await download(`${base}/${asset}`, file);
-      // Best-effort checksum verification against the release checksums.txt.
       try {
         const sumsFile = path.join(tmp, "checksums.txt");
         await download(`${base}/checksums.txt`, sumsFile);
@@ -74,7 +68,6 @@ async function ensureBinary() {
     }
 
     fs.mkdirSync(path.dirname(BIN), { recursive: true });
-    // System tar extracts both .tar.gz and (on Windows/modern systems) .zip.
     execFileSync("tar", ["-xf", file, "-C", path.dirname(BIN)], {
       stdio: "inherit",
     });

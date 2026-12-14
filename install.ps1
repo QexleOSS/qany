@@ -1,11 +1,3 @@
-# qany installer for Windows (PowerShell).
-#
-#   irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex
-#
-# Overrides:
-#   $env:QANY_REPO = "owner/repo"      GitHub repo releases are downloaded from (default: QexleOSS/qany)
-#   $env:QANY_VERSION = "v0.1.0"       install this version instead of latest
-#   $env:QANY_INSTALL_DIR = "C:\dir"   install dir (default: %LOCALAPPDATA%\Programs\qany)
 
 $ErrorActionPreference = 'Stop'
 
@@ -34,7 +26,6 @@ New-Item -ItemType Directory -Force $tmp | Out-Null
 try {
     Invoke-WebRequest -Uri $url -OutFile (Join-Path $tmp $asset)
 
-    # Best-effort checksum verification against the release checksums.txt.
     try {
         $sums = (Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$version/checksums.txt").Content
         $line = ($sums -split "`n" | Where-Object { $_ -match [regex]::Escape($asset) + '\s*$' })[0]
