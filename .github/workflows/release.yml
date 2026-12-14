@@ -115,5 +115,9 @@ jobs:
             echo "Add one (npmjs.com -> Access Tokens -> Automation) under repo Settings -> Secrets."
             exit 0
           fi
+          if npm view "@qexle/qany@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1; then
+            echo "@qexle/qany@${GITHUB_REF_NAME#v} already published. Skipping."
+            exit 0
+          fi
           npm pkg set version="${GITHUB_REF_NAME#v}"
           npm publish --access public
