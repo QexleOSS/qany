@@ -1,25 +1,39 @@
 # Changelog
 
-All notable changes to this project will be documented in this file. We list the newest version first & follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for format and [Semantic Versioning](https://semver.org/) for version numbers.
+All notable changes to this project will be documented in this file. We follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) for format and [Semantic Versioning](https://semver.org/) for version numbers.
 
 ## [Unreleased]
 
+### Added
+
+- Interactive runs check GitHub for a newer release at most once a day and print a one-line update notice to stderr when one exists. The check compares the `latest` release with the version the release workflow stamps into the binary, throttles on the executable's mtime with no extra file (a read-only install checks every run) & downloads no binary. Source builds (`dev`), non-TTY runs, runs with `CI` set & `QANY_NO_UPDATE_CHECK=1` skip the check. The notice lives in the binary, so npm, `install.sh` & `install.ps1` installs all get it.
+
 ### Changed
 
-- The npm launcher needs Node 24 or newer at install time. The package engine floor and the release workflow drop Node 18, 20, and 22.
+- The npm launcher needs Node 24 or newer at install time. The package engine floor and the release workflow drop Node 18, 20 & 22.
+- Docs mode counts `docs.` hosts and `/docs/` and `/documentation/` paths as official in the first pass. Unversioned queries where official results carry older versions than the newest result skip that filter. Unversioned docs queries without `documentation` search DuckDuckGo for `<query> documentation`.
+- Answer scoring drops the hit bar by one when the bar starts over two and the last term is `example`, `syntax`, `definition`, `meaning`, or `code`.
+- Installer, launcher & workflow comments drop usage notes and override documentation. The env overrides stay in the code.
+- README badge shows npm downloads & the demo image shows research mode.
+
+### Fixed
+
+- Query terms keep bytes outside ASCII, so `café` stays one term. Stem matching accepts a `ve` suffix (`conservation` matches `conserve`).
+- Meta phrases (`while researching`, `you may notice`, `this guide will`, `everything you need to know`), candidates with a backslash & fragments ending in `the.`, `a.`, or `for.` do not answer.
+- A colon candidate with no auxiliary before or after the colon and two or more commas after the colon counts as a title fragment and does not answer.
 
 ## [0.2.0] - 2026-12-14
 
 ### Added
 
-- `qany research <query>` fetches up to 10 pages, one page per host, with lower hit and score bars than search. It lists up to 20 results and prints up to six top-scoring sentences, one per source, with duplicate sentences dropped, in place of a single answer.
-- `LICENSE` adds the MIT license text, and `package.json` declares `"license": "MIT"`.
+- `qany research <query>` fetches up to 10 pages, one page per host, with lower hit and score bars than search. It lists up to 20 results and prints up to six top-scoring sentences, one per source, with duplicate sentences dropped.
+- `LICENSE` adds the MIT license text & `package.json` declares `"license": "MIT"`.
 - `CHANGELOG.md` starts this changelog, linked from the README.
 
 ### Changed
 
 - Docs mode drops the hard-coded ecosystem host list. It infers the official host for the named ecosystem from search results and probes `llms-full.txt` and `llms.txt` on that host.
-- Answer scoring handles ordinal terms (`second`, `2nd`), superlative terms (`tallest`, `best`), and words within one edit of a query term. The bar for a second corroborating sentence drops from 5.0 to 4.0.
+- Answer scoring handles ordinal terms (`second`, `2nd`), superlative terms (`tallest`, `best`) & words within one edit of a query term. The bar for a second corroborating sentence drops from 5.0 to 4.0.
 - Fetch keeps `[n]` citation markers on non-Wikipedia pages. Citation stripping applies to Wikipedia pages.
 - `package.json` version moves to 0.2.0; the v0.1.1 tag shipped 0.1.0 there.
 
@@ -28,18 +42,18 @@ All notable changes to this project will be documented in this file. We list the
 - Docs mode counts bare-name and `<name>lang`/`<name>js` hosts as official hosts. Content sites borrowing the ecosystem name, such as `rustfaq.org` for Rust, do not qualify. Localized subdomains (`ko.ziglang.org`) and community hosts (`users.example.com`, `forum.example.com`) do not qualify.
 - Docs mode demotes a versioned official page older than the newest version in the results (Zig 0.11.0 std source with results targeting 0.16.0).
 - Docs mode falls back to non-official sources when no official page produces a qualifying sentence, so `docs python 3.11 asyncio gather` answers.
-- Fetch preserves indentation in `<pre>` blocks, drops Wikipedia navboxes and Sphinx sidebars, and anchors on `role="main"` when present.
+- Fetch preserves indentation in `<pre>` blocks, drops Wikipedia navboxes and Sphinx sidebars & anchors on `role="main"` when present.
 - Fetch falls back to the Wayback Machine when a live page extracts to near-empty text (bot walls such as Reddit's JS challenge reply 200 with an empty page and give a failure-based fallback no signal). A fetch that extracts to nothing after the fallback exits nonzero and prints no empty page.
 - Fetch reads Reddit post URLs from the keyless Arctic Shift archive (post and comments by ID) and X status URLs from Twitter's keyless syndication endpoint. Both lookups fall through to the live/Wayback path on failure.
 - Requests time out after 10 seconds when an origin blackholes the connection (`docs rust tokio ...` hung on tokio.rs). The process exits without waiting for the abandoned connection.
 - Errors and usage failures print to stderr and exit nonzero. An empty query prints usage.
 - Fetch failures print the HTTP status when the server sent one, as in `qany: could not fetch <url> (HTTP 404)`.
-- One-edit matching needs the same first letter ("rather" does not match "gather"). Adjacent transposition counts as one edit ("litre" matches "liter"), and long misspellings with a different first letter match ("fotosynthesis"). A misspelled term matches its stem ("orginate" matches "origin").
-- Matching skips tokens belonging to another query term ("https" gets no match from "HTTP"), and "http" gets no hit inside "HTTPS" when both are query terms.
+- One-edit matching needs the same first letter ("rather" does not match "gather"). Adjacent transposition counts as one edit ("litre" matches "liter") & long misspellings with a different first letter match ("fotosynthesis"). A misspelled term matches its stem ("orginate" matches "origin").
+- Matching skips tokens belonging to another query term ("https" gets no match from "HTTP") & "http" gets no hit inside "HTTPS" when both are query terms.
 - A strong pattern ("written by", "founded") can answer a short query and satisfies the last-term gate, so "who wrote the play Hamlet" and `"Romeo and Juliet" author` name Shakespeare.
 - Caption fragments under 55 characters from fetched pages or snippets answer nothing.
-- Long difference questions ("difference between HTTP and HTTPS...") shed filler terms and get answers. A difference asked by negation ("HTTPS encrypts..., and HTTP doesn't") qualifies.
-- `who won ...` asks require a win-relation token, and "who won the last ..." asks require the newest year in the results. Historical, all-time, and definitional sentences about the event do not answer.
+- Long difference questions ("difference between HTTP and HTTPS...") shed filler terms and get answers. A difference asked by negation ("HTTPS encrypts... & HTTP doesn't") qualifies.
+- `who won ...` asks require a win-relation token & "who won the last ..." asks require the newest year in the results. Historical, all-time & definitional sentences about the event do not answer.
 - Superlative asks reject past holders ("was the tallest ... until 1874") and superlative-initial definition fragments ("Tallest buildings in the world, the highest-... buildings on the globe..."). "has been the tallest" counts as the predicative pattern, so "tallest building in the world" names the Burj Khalifa.
 - Adjacent query terms ("heaviest land", "not have moons") earn a phrase bonus and can satisfy the last-term gate with a definitional pattern. Superlatives and negated queries answer the restricted question.
 - Category qualifiers outside the query ("in the sea", "on land", "measured from") do not answer unqualified superlatives.
@@ -47,8 +61,8 @@ All notable changes to this project will be documented in this file. We list the
 - `latest version` asks reject not-yet-released announcements and same-major versions older than the newest version in the results. Terminator-less snippet fragments ("Latest Stable Version (0.17.1)...") can answer.
 - Negated queries demote sentences carrying no negation.
 - `when` sentences with a month but no year rank below dated sentences, so the moon landing ask answers with 1969.
-- Spelled-out and single-digit values ("three sides", "has 3 sides") answer how-many asks beside a query term. Query echoes and incidental digits ("at 0 degrees" on a conversion ask) do not, and how-many asks get no causal bonus.
-- Length, mass, time, and money asks need a digit next to a matching unit. Money asks fail when every amount in the sentence reads `$N off`, and duration asks need duration context in the sentence.
+- Spelled-out and single-digit values ("three sides", "has 3 sides") answer how-many asks beside a query term. Query echoes and incidental digits ("at 0 degrees" on a conversion ask) do not & how-many asks get no causal bonus.
+- Length, mass, time & money asks need a digit next to a matching unit. Money asks fail when every amount in the sentence reads `$N off` & duration asks need duration context in the sentence.
 - The last-term gate accepts a trailing auxiliary ("...does a triangle have").
 - Sentence splitting stops at roman-numeral ends ("World War I. Please note..."), keeping headings out of the next sentence.
 - Meta sentences mentioning "my guide" or "my tutorial" do not answer how-to asks. Course-teaser sentences ("Learn who said...") do not answer.
@@ -59,21 +73,21 @@ All notable changes to this project will be documented in this file. We list the
 - Single-word queries print no arbitrary-sense answer sentence.
 - Displayed answer tails must carry the final query term. Headings cannot lend terms to a return-flight or unrelated sentence.
 - Origin asks skip a lone candidate reading "exact origin is a matter of dispute".
-- A query with no matches prints "no results found" when a source answered, and an unreachable-sources message when none did.
+- A query with no matches prints "no results found" when a source answered & an unreachable-sources message when none did.
 
 ## [0.1.1] - 2026-12-13
 
 ### Changed
 
-- Rename the npm package from `qany` to `@qexle/qany` and update the README badge, the README install command, and the install commands on the project site.
+- Rename the npm package from `qany` to `@qexle/qany` and update the README badge, the README install command & the install commands on the project site.
 
 ## [0.1.0] - 2026-12-13
 
 ### Added
 
 - In the `main.zig` CLI, bare words start a web search, a URL fetches page text, `docs` starts a docs search, & `qany help` prints usage.
-- Web search merges results from DuckDuckGo Lite, Brave, Marginalia, & Wikipedia with reciprocal rank scoring. Marginalia HTML search needs no key, and its JSON API needs `MARGINALIA_API_KEY` set.
-- The answer block prints exact sentences from fetched pages & the top 8 search snippets, with citations, and reports matching salient terms in other sources as "matching terms in N other source(s)".
+- Web search merges results from DuckDuckGo Lite, Brave, Marginalia, & Wikipedia with reciprocal rank scoring. Marginalia HTML search needs no key & its JSON API needs `MARGINALIA_API_KEY` set.
+- The answer block prints exact sentences from fetched pages & the top 8 search snippets, with citations & reports matching salient terms in other sources as "matching terms in N other source(s)".
 - Fetch mode strips script, style, nav, header, & footer tags and returns readable text. GitHub repo URLs return the README from `raw.githubusercontent.com`, & `/blob/` URLs return the raw file.
 - A live fetch that fails falls back to a Wayback Machine snapshot.
 - Docs mode boosts hosts that look official, prefers `/latest/` & `/stable/` paths, & demotes old versioned paths unless the query names a version. It probes `/llms-full.txt` & `/llms.txt` on ecosystem hosts & answers from those files if present.
