@@ -2,6 +2,7 @@ const std = @import("std");
 const Alloc = std.mem.Allocator;
 const List = std.ArrayList;
 
+const BUILD_VERSION = "dev";
 const UA = "qany/1.0 (+personal CLI search; keyless web)";
 const ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
@@ -2557,6 +2558,36 @@ fn truncateCharsLines(text: []const u8, max: usize) []const u8 {
     return text[0..cut];
 }
 
+fn maybeNotifyUpdate(init: std.process.Init) void {
+    if (std.mem.eql(u8, BUILD_VERSION, "dev")) return;
+    if (init.environ_map.get("CI") != null) return;
+    if (init.environ_map.get("QANY_NO_UPDATE_CHECK")) |v| {
+        if (v.len > 0 and !eqlCi(v, "0") and !eqlCi(v, "false")) return;
+    }
+    const io = init.io;
+    if (!(std.Io.File.stderr().isTty(io) catch false)) return;
+
+    const exe_path = std.process.executablePathAlloc(io, g_alloc) catch return;
+    const now_s: i128 = @divTrunc(std.Io.Clock.now(.real, io).nanoseconds, 1_000_000_000);
+    if (std.Io.Dir.openFileAbsolute(io, exe_path, .{})) |f| {
+        defer f.close(io);
+        if (f.stat(io)) |st| {
+            const mt_s: i128 = @divTrunc(st.mtime.nanoseconds, 1_000_000_000);
+            if (mt_s > 0 and mt_s <= now_s and now_s - mt_s < 86_400) return;
+            f.setTimestampsNow(io) catch {};
+        } else |_| {}
+    } else |_| {}
+
+    const rel = getAccept("https://api.github.com/repos/QexleOSS/qany/releases/latest", "application/vnd.github+json") catch return;
+    if (!statusOk(rel.status)) return;
+    const tag = jsonField(rel.body, "tag_name") orelse return;
+    if (verOrd(versionParts(tag), versionParts(BUILD_VERSION)) != .gt) return;
+    var ebuf: [256]u8 = undefined;
+    var ew = std.Io.File.Writer.init(.stderr(), io, &ebuf);
+    ew.interface.print("qany: {s} available. Update with npm i -g @qexle/qany@latest or by re-running install.sh/install.ps1\n", .{trim(tag)}) catch {};
+    ew.interface.flush() catch {};
+}
+
 fn run(init: std.process.Init) !u8 {
     g_alloc = init.arena.allocator();
     const io = init.io;
@@ -2567,6 +2598,7 @@ fn run(init: std.process.Init) !u8 {
             g_marg_explicit = true;
         }
     }
+    maybeNotifyUpdate(init);
 
     var out = std.Io.Writer.Allocating.init(g_alloc);
     const all_args = try init.minimal.args.toSlice(g_alloc);

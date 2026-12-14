@@ -39,6 +39,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sed -i "s/const BUILD_VERSION = \"dev\";/const BUILD_VERSION = \"${VER#v}\";/" main.zig
+          grep -n "BUILD_VERSION =" main.zig
           mkdir -p dist/stage
           BIN=qany
           [[ "$TARGET" == *windows* ]] && BIN=qany.exe
