@@ -7,6 +7,10 @@ All notable changes to this project will be documented in this file. We follow [
 ### Fixed
 
 - Fetching a PDF printed its raw bytes. PDF URLs return extracted text (FlateDecode streams decoded through each font's ToUnicode map, `Tj`/`TJ` operators, cross-stream content). Other binary responses, with NUL bytes up front, fail with `could not fetch`.
+- Answer sentences must hit a distinctive (non-generic) query term. Off-topic pages sharing filler words (`systematic review` for a coffee question) do not answer. Search and research drop results matching no distinctive term; when filler remains alone (web engines failed), qany reports no results.
+- `who won X in <year>` answers require the year, a final/title/championship context, or an exact `won`; `previously` wins and `favourites to win` do not answer. `how old` answers require a year-scale unit, so `20 minutes` cannot answer the age of the universe; `age` counts as a hit for `old`.
+- Docs mode puts fresh official results ahead of stale official versions (Zig 0.11 docs rank behind fresh results); a topical stale official page fronts third-party results when no fresh official page exists. It counts versions mentioned in snippets when finding the newest version. Docs mode skips Wikipedia generator hits when web engines fail.
+- Unknown options (`qany --bogus`, `qany -x`) print usage and exit 2. Meta/intro sentences (`the good news is`, `learning how to`, `don't miss`, `Complete … guide …`) and no-verb title fragments ending in `on <Site>.` do not answer.
 
 ## [0.3.1] - 2026-12-14
 

@@ -165,6 +165,9 @@ fn percentDecode(input: []const u8) ![]const u8 {
     }
     return out.items;
 }
+fn urlNoScheme(url: []const u8) []const u8 {
+    return if (std.mem.indexOf(u8, url, "://")) |p| url[p + 3 ..] else url;
+}
 fn hostOf(url: []const u8) []const u8 {
     const no_scheme = if (std.mem.indexOf(u8, url, "://")) |i| url[i + 3 ..] else url;
     var end = no_scheme.len;
@@ -664,10 +667,6 @@ fn resolveRedirect(url: []const u8) ?[]const u8 {
     return null;
 }
 
-// Minimal PDF text extraction: FlateDecode streams + ToUnicode CMaps + Tj/TJ operators.
-// shortcut: only FlateDecode/no-filter streams; DCT/LZW/ASCII85-filtered streams are skipped.
-// shortcut: font resource names are mapped document-wide (per-page subsets redefining a name
-// would garble); upgrade to page-tree resource scoping if that shows up in the wild.
 const PdfStream = struct { obj: u32, dict: []const u8, data: ?[]const u8 };
 const CmapKey = struct { cmap: u32, code: u64, len: u8 };
 const CmapInfo = struct { code_len: u8 = 1, max_len: u8 = 1, has_codespace: bool = false };
@@ -714,7 +713,6 @@ fn pdfInflate(raw: []const u8, win: []u8) ?[]const u8 {
         };
         if (n == 0) break;
         out.appendSlice(g_alloc, buf[0..n]) catch return null;
-        // shortcut: streams decompressing past 16 MiB are dropped (zip-bomb guard).
         if (out.items.len > 16_000_000) return null;
     }
     return out.items;
@@ -993,10 +991,6 @@ const PdfSink = struct {
             if (@abs(self.cur_y - self.last_y) > 0.5) {
                 if (lastc != '\n') self.out.append(g_alloc, '\n') catch {};
             } else if (font_size > 0 and lastc != ' ' and lastc != '\n') {
-                // Same line, repositioned fragment: insert a space only when the
-                // gap past the previous fragment's measured advance exceeds
-                // ~0.3em (glyph chunks like "Dumm"+"y" sit tight; word
-                // fragments like "1."+"DEFINITIONS." have a real gap).
                 if (self.last_advance) |la| {
                     const gap = self.cur_x - (self.last_frag_x + la);
                     if (gap > 0.3 * font_size) self.out.append(g_alloc, ' ') catch {};
@@ -1149,7 +1143,6 @@ fn pdfToText(body: []const u8) ?[]const u8 {
             }
             const dict = body[bstart..sp];
             if (pdfDictInt(dict, "/Length")) |lv| {
-                // An indirect /Length (N G R) is not a byte count; only trust a bare integer.
                 var is_ref = false;
                 if (std.mem.indexOf(u8, dict, "/Length")) |lp| {
                     const a = pdfParseUint(dict, lp + "/Length".len);
@@ -1255,7 +1248,7 @@ fn pdfToText(body: []const u8) ?[]const u8 {
                     if (lo_b.len == 0 or lo_b.len > 8 or hi_b.len != lo_b.len) continue;
                     const lo_v = pdfPackCode(lo_b);
                     const hi_v = pdfPackCode(hi_b);
-                    if (hi_v < lo_v or hi_v - lo_v > 8192) continue; // shortcut: huge CID ranges skipped
+                    if (hi_v < lo_v or hi_v - lo_v > 8192) continue;
                     switch (toks.items[ti + 2]) {
                         .arr => |items| {
                             for (items, 0..) |it_tok, idx| {
@@ -1351,8 +1344,6 @@ fn pdfToText(body: []const u8) ?[]const u8 {
     var scratch: List(u8) = .empty;
     var font: ?[]const u8 = null;
     var font_size: f32 = 0;
-    // Operand state persists across streams: producers split one page's content
-    // over several streams, sometimes mid-operator (array in one, TJ in the next).
     var nums: List(f32) = .empty;
     var arr: List(TJItem) = .empty;
     var has_arr = false;
@@ -2104,6 +2095,9 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                             }
                         }
                     }
+                    if (hp == null and eqlCi(t, "old")) {
+                        hp = termHit(cand, "age") orelse termHit(cand, "aged") orelse termHit(cand, "oldest");
+                    }
                     if (hp == null) {
                         if (isSuperlativeWord(t)) hp = superlativeTermHit(cand);
                         if (hp == null) hp = fuzzyTermHit(cand, t);
@@ -2181,7 +2175,7 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                     }
                 }
                 var boilerplate = tail_weak;
-                if (containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know" })) boilerplate = true;
+                if (containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to" })) boilerplate = true;
                 if (!boilerplate and why_how) {
                     if (indexOfCi(cand, " because ", 0)) |bp2| {
                         const pre = cand[0..bp2];
@@ -2264,6 +2258,14 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                             if (!has_num) boilerplate = true;
                         }
                     }
+                    if (!has_aux and disp.len > 30) {
+                        if (std.mem.lastIndexOf(u8, disp, " on ")) |op| {
+                            const tail = trim(disp[op + 4 ..]);
+                            var tw: usize = 0;
+                            while (tw < tail.len and tail[tw] != ' ' and tail[tw] != '.') tw += 1;
+                            if (tw > 0 and tw + 2 >= tail.len and tail[0] >= 'A' and tail[0] <= 'Z') boilerplate = true;
+                        }
+                    }
                 }
                 var restate = false;
                 {
@@ -2290,7 +2292,7 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                         if (eqlCi(first_tok, t0) or nearWord(first_tok, t0) or (first_tok.len >= 5 and t0.len >= 5 and startsWithCi(first_tok, t0[0..5]))) restate = true;
                     }
                 }
-                if (startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz" })) boilerplate = true;
+                if (startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete " })) boilerplate = true;
                 if (!boilerplate) {
                     if (std.mem.indexOf(u8, disp, ": ")) |colon| {
                         if (colon <= 45) {
@@ -2379,14 +2381,18 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                         }
                     }
                 }
+                const want_fav = anyInList(terms, &.{ "favourites", "favorites", "favourite", "favorite" });
+                var want_won_year = false;
+                if (anyInList(terms, &.{ "won", "win", "wins" })) {
+                    for (terms) |t| {
+                        if (t.len == 4 and allDigits(t) and (std.mem.startsWith(u8, t, "19") or std.mem.startsWith(u8, t, "20"))) want_won_year = true;
+                    }
+                }
                 var reach_neg = false;
                 var won_ok = false;
                 {
-                    var want_won_final = false;
                     const has_won = anyInList(terms, &.{ "won", "win", "wins" });
-                    const has_final = inList(terms, "final");
-                    want_won_final = has_won and has_final;
-                    if (want_won_final and containsCi(cand, "to reach") and containsCi(cand, "final")) reach_neg = true;
+                    if (has_won and containsCi(cand, "to reach") and containsCi(cand, "final")) reach_neg = true;
                     const has_recent = anyInList(terms, &.{ "recent", "latest", "current", "last" });
                     if (has_won and has_recent and (containsCi(cand, "had won") or containsCi(cand, "once before") or containsCi(cand, "previous"))) reach_neg = true;
                     if (has_won and has_recent and recent_year > 0) {
@@ -2410,7 +2416,10 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                                         if (ch >= '0' and ch <= '9') {
                                             var j4 = ci4;
                                             while (j4 < cand.len and cand[j4] >= '0' and cand[j4] <= '9') j4 += 1;
-                                            if (j4 - ci4 == 4 and (std.mem.startsWith(u8, cand[ci4..j4], "19") or std.mem.startsWith(u8, cand[ci4..j4], "20")) and !eqlCi(cand[ci4..j4], t)) year_ok = false;
+                                            if (j4 - ci4 == 4 and (std.mem.startsWith(u8, cand[ci4..j4], "19") or std.mem.startsWith(u8, cand[ci4..j4], "20")) and !eqlCi(cand[ci4..j4], t)) {
+                                                const historical = ci4 >= 6 and eqlCi(cand[ci4 - 6 .. ci4], "since ");
+                                                if (!historical) year_ok = false;
+                                            }
                                             ci4 = j4;
                                         } else ci4 += 1;
                                     }
@@ -2419,12 +2428,21 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                             if (year_ok) won_ok = true;
                         }
                     }
+                    if (!want_fav and containsAnyCi(cand, &.{ "favourites to win", "favorites to win", "expected to win", "hoping to win", "aims to win", "aim to win" })) reach_neg = true;
+                    for (terms) |t| {
+                        if (t.len == 4 and allDigits(t) and (std.mem.startsWith(u8, t, "19") or std.mem.startsWith(u8, t, "20"))) {
+                            if (containsCi(cand, "previously")) reach_neg = true;
+                            if (!containsCi(cand, t) and !containsAnyCi(cand, &.{ "final", "title", "champion" }) and !containsCi(cand, " won ") and !containsCi(cand, " won.")) reach_neg = true;
+                        }
+                    }
                 }
                 var invented_neg = false;
                 {
                     const want_invented = anyInList(terms, &.{ "invented", "invent", "invention", "inventor" });
                     if (want_invented and (containsCi(cand, "improved ") or containsCi(cand, "improvement"))) invented_neg = true;
                 }
+                var fav_ok = true;
+                if (want_fav and !containsAnyCi(cand, &.{ "favourit", "favorit" })) fav_ok = false;
                 var stale_neg = false;
                 if (current_val) {
                     const cy_hi = maxYearIn(cand);
@@ -2518,6 +2536,7 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                             if (want_len and inList(&.{ "m", "metre", "metres", "meter", "meters", "ft", "foot", "feet", "yard", "yards", "inch", "inches", "cm", "mm", "km", "mile", "miles", "mph", "kph" }, uw)) uw_is_unit = true;
                             if (want_mass and inList(&.{ "kg", "kilogram", "kilograms", "g", "gram", "grams", "mg", "lb", "lbs", "pound", "pounds", "ton", "tons", "tonne", "tonnes", "ounce", "ounces", "oz" }, uw)) uw_is_unit = true;
                             if (want_time and inList(&.{ "year", "years", "month", "months", "day", "days", "hour", "hours", "minute", "minutes", "second", "seconds", "week", "weeks" }, uw)) uw_is_unit = true;
+                            if (want_time and inList(terms, "old") and !inList(&.{ "year", "years" }, uw)) uw_is_unit = false;
                             if (want_money and inList(&.{ "usd", "dollars", "dollar", "euros", "euro", "pounds", "pound", "gbp", "eur", "cents", "cent" }, uw)) uw_is_unit = true;
                             if (uw_is_unit and prev_has_digit and !eqlCi(prevprev_tok, "age") and !eqlCi(prevprev_tok, "ages") and !eqlCi(prevprev_tok, "aged")) unit_ok = true;
                             prev_has_digit = isNumberWord(uw) or anyDigit(uw);
@@ -2625,7 +2644,20 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                     const li = terms.len - 1;
                     if (li < term_hit_flags.len and term_hit_flags[li] and term_hit_flags[li - 1]) last2_ok = true;
                 }
-                if (hits > 0 and last_term_ok and proper_ok and version_ok and diff_ok and !sup_neg and !reach_neg and !invented_neg and !stale_neg and (!need_digit or digit_ok) and (hits >= min_hits_req or (terms.len == 2 and hits == 1 and pat_found) or (terms.len == 2 and hits == 1 and causal_found) or (hits >= 1 and hits + 1 >= min_hits_req and min_hits_req <= 2 and strong_pat_found) or (why_how and causal_found and hits >= 1 and terms.len >= 2 and terms.len <= 6) or (won_ok and hits >= 2) or (last2_ok and hits + 1 >= min_hits_req)) and !boilerplate and !restate and !is_question) {
+                var distinct_ok = true;
+                if (terms.len >= 3) {
+                    var distinct_total: usize = 0;
+                    var distinct_hit: usize = 0;
+                    for (terms, 0..) |t, ti| {
+                        if (t.len < 4 and !anyDigit(t)) continue;
+                        if (inList(&.{ "systematic", "review", "evidence", "study", "studies", "research", "analysis", "effect", "effects", "benefit", "benefits", "result", "results" }, t)) continue;
+                        distinct_total += 1;
+                        _ = ti;
+                        if (termHit(cand, t) != null) distinct_hit += 1;
+                    }
+                    if (distinct_total >= 2 and distinct_hit == 0) distinct_ok = false;
+                }
+                if (hits > 0 and distinct_ok and fav_ok and (!want_won_year or won_ok) and last_term_ok and proper_ok and version_ok and diff_ok and !sup_neg and !reach_neg and !invented_neg and !stale_neg and (!need_digit or digit_ok) and (hits >= min_hits_req or (terms.len == 2 and hits == 1 and pat_found) or (terms.len == 2 and hits == 1 and causal_found) or (hits >= 1 and hits + 1 >= min_hits_req and min_hits_req <= 2 and strong_pat_found) or (why_how and causal_found and hits >= 1 and terms.len >= 2 and terms.len <= 6) or (won_ok and hits >= 2) or (last2_ok and hits + 1 >= min_hits_req)) and !boilerplate and !restate and !is_question) {
                     const has_digit = cand_has_digit;
                     if (has_digit and need_digit) score += 1.5;
                     if (date_ask and !year_tok) score -= 4.0;
@@ -2760,6 +2792,24 @@ fn inferEcoHost(results: *List(Res), name: []const u8) ?[]const u8 {
         }
     }
     return best_host;
+}
+fn knownEcoHost(name0: []const u8) ?[]const u8 {
+    var name = name0;
+    if (name.len > 3 and (std.mem.endsWith(u8, name, ".js") or std.mem.endsWith(u8, name, ".ts"))) name = name[0 .. name.len - 3];
+    const table = [_][2][]const u8{
+        .{ "zig", "ziglang.org" },            .{ "go", "pkg.go.dev" },            .{ "golang", "pkg.go.dev" },
+        .{ "rust", "docs.rs" },               .{ "python", "docs.python.org" },   .{ "typescript", "typescriptlang.org" },
+        .{ "deno", "docs.deno.com" },         .{ "bun", "bun.sh" },               .{ "php", "php.net" },
+        .{ "java", "dev.java" },              .{ "kotlin", "kotlinlang.org" },    .{ "scala", "scala-lang.org" },
+        .{ "swift", "developer.apple.com" },  .{ "julia", "docs.julialang.org" }, .{ "lua", "lua.org" },
+        .{ "perl", "perldoc.perl.org" },      .{ "ruby", "docs.ruby-lang.org" },  .{ "node", "nodejs.org" },
+        .{ "nodejs", "nodejs.org" },          .{ "react", "react.dev" },          .{ "dotnet", "learn.microsoft.com" },
+        .{ "csharp", "learn.microsoft.com" },
+    };
+    for (table) |e| {
+        if (eqlCi(name, e[0])) return e[1];
+    }
+    return null;
 }
 fn hasVersionSegment(url: []const u8) bool {
     var it = std.mem.splitScalar(u8, url, '/');
@@ -3022,16 +3072,41 @@ fn secondWord(s: []const u8) ?struct { a: []const u8, b: []const u8, rest: []con
     const sw = firstWord(fw.rest);
     return .{ .a = fw.word, .b = sw.word, .rest = sw.rest };
 }
-fn looksLikeUrl(s: []const u8) bool {
-    const t = trim(s);
+fn urlishToken(s0: []const u8) []const u8 {
+    var s = trim(s0);
+    while (s.len > 0 and (s[0] == '"' or s[0] == '\'' or s[0] == '(' or s[0] == '<' or s[0] == '[')) s = s[1..];
+    while (s.len > 0) {
+        const c = s[s.len - 1];
+        if (c == '"' or c == '\'' or c == ')' or c == '>' or c == ']' or c == '.' or c == ',' or c == ';') s = s[0 .. s.len - 1] else break;
+    }
+    return s;
+}
+fn fetchVerbUrl(s: []const u8) ?[]const u8 {
+    var it = std.mem.tokenizeAny(u8, s, " \t");
+    var verb = false;
+    while (it.next()) |tok| {
+        const w = urlishToken(tok);
+        if (!verb and (eqlCi(w, "fetch") or eqlCi(w, "get") or eqlCi(w, "open"))) {
+            verb = true;
+            continue;
+        }
+        if (verb and looksLikeUrl(w) and (startsWithCi(w, "http://") or startsWithCi(w, "https://") or startsWithCi(w, "www."))) return w;
+    }
+    return null;
+}
+fn looksLikeUrl(s0: []const u8) bool {
+    const t = urlishToken(s0);
     if (t.len == 0 or std.mem.indexOfScalar(u8, t, ' ') != null or std.mem.indexOfScalar(u8, t, '\t') != null) return false;
     if (startsWithCi(t, "http://") or startsWithCi(t, "https://") or startsWithCi(t, "www.")) return true;
     const h = hostOf(t);
     const dot = std.mem.lastIndexOfScalar(u8, h, '.') orelse return false;
     if (dot == 0 or dot + 1 >= h.len) return false;
-    for (h[dot + 1 ..]) |c| {
+    var ext = h[dot + 1 ..];
+    if (std.mem.indexOfScalar(u8, ext, ':')) |p| ext = ext[0..p];
+    for (ext) |c| {
         if (!std.ascii.isAlphabetic(c)) return false;
     }
+    if (std.mem.indexOfScalar(u8, t, '/') == null and inList(&.{ "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "pl", "php", "sh", "bash", "c", "h", "cpp", "java", "html", "htm", "css", "scss", "json", "xml", "yml", "yaml", "toml", "md", "txt", "csv", "pdf", "png", "jpg", "jpeg", "gif", "svg", "webp", "zip", "tar", "gz", "exe", "dll", "wasm", "mp3", "mp4" }, ext)) return false;
     return isAlnum(t[0]);
 }
 fn withScheme(s: []const u8) []const u8 {
@@ -3125,7 +3200,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         const u = try std.fmt.allocPrint(g_alloc, "https://api2.marginalia-search.com/search?query={s}&count=10", .{enc});
         _ = fetchParse(u, &.{ .{ .name = "API-Key", .value = g_marg_key }, .{ .name = "Accept", .value = "application/json" } }, parseMarginalia, &results);
     }
-    if (mode != .docs or results.items.len == 0) {
+    if (mode != .docs) {
         var wiki_q: []const u8 = query;
         if (query.len > 60) {
             const st = shortQueryTerms(query) catch &.{};
@@ -3156,6 +3231,40 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         }
         break :blk containsCi(query, "what year") or containsCi(query, "release date");
     };
+    if (mode == .docs and eco_name != null) {
+        const seed = inferEcoHost(&results, eco_name.?) orelse knownEcoHost(eco_name.?);
+        if (seed) |host| {
+            var have = false;
+            for (results.items) |r| {
+                if (!containsCi(hostOf(r.url), host)) continue;
+                if (extractVersion(query)) |v| {
+                    if (urlHasVersion(r.url, v)) {
+                        have = true;
+                        break;
+                    }
+                    continue;
+                }
+                if (extractVersion(r.url) != null) continue;
+                for (terms) |t| {
+                    if (t.len < 4 or eqlCi(t, eco_name.?)) continue;
+                    if (containsCi(urlNoScheme(r.url), t) or containsCi(r.title, t)) {
+                        have = true;
+                        break;
+                    }
+                }
+                if (have) break;
+            }
+            if (!have) {
+                if (std.fmt.allocPrint(g_alloc, "site:{s} {s}", .{ host, query }) catch null) |q2| {
+                    if (percentEncode(q2, false) catch null) |e2| {
+                        if (std.fmt.allocPrint(g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{e2}) catch null) |uu| {
+                            _ = getParse(uu, parseDDG, &results);
+                        }
+                    }
+                }
+            }
+        }
+    }
     const eco: ?[]const u8 = if (mode == .docs and eco_name != null) inferEcoHost(&results, eco_name.?) else null;
     var docs_ans: ?Sent = null;
     var docs_ans_url: []const u8 = "";
@@ -3192,13 +3301,14 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             var tier1: List(Res) = .empty;
             var tier2: List(Res) = .empty;
             var rest: List(Res) = .empty;
+            var stale: List(Res) = .empty;
             const req_v = extractVersion(query);
             var max_ver = [_]u32{ 0, 0, 0 };
             var max_ver_all = [_]u32{ 0, 0, 0 };
             for (results.items) |r| {
                 const rh0 = hostOf(r.url);
                 const on_eco = ecoHostOk(rh0, e);
-                for ([_][]const u8{ r.url, r.title }) |s| {
+                for ([_][]const u8{ r.url, r.title, r.snippet }) |s| {
                     const vp = versionParts(s);
                     max_ver_all = verMax(max_ver_all, vp);
                     if (!on_eco) continue;
@@ -3208,6 +3318,16 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             if (req_v == null and (max_ver[0] != 0 or max_ver[1] != 0) and verOrd(max_ver, max_ver_all) == .lt) eco_stale = true;
             for (results.items) |r| {
                 const rh = hostOf(r.url);
+                var topical = false;
+                if (eco_name) |en| {
+                    for (terms) |t| {
+                        if (t.len < 4 or eqlCi(t, en)) continue;
+                        if (containsCi(urlNoScheme(r.url), t) or containsCi(r.title, t)) {
+                            topical = true;
+                            break;
+                        }
+                    }
+                }
                 if (!ecoHostOk(rh, e)) {
                     try rest.append(g_alloc, r);
                 } else if (req_v) |v| {
@@ -3216,13 +3336,17 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                     } else {
                         try tier2.append(g_alloc, r);
                     }
-                } else if (extractVersion(r.url) == null) {
+                } else if (extractVersion(r.url) == null and topical) {
                     try tier0.append(g_alloc, r);
+                } else if (extractVersion(r.url) == null) {
+                    try rest.append(g_alloc, r);
+                } else if (!topical) {
+                    try rest.append(g_alloc, r);
                 } else {
                     const vp = versionParts(r.url);
-                    const stale = (max_ver_all[0] != 0 or max_ver_all[1] != 0) and verOrd(vp, max_ver_all) == .lt;
-                    if (stale) {
-                        try rest.append(g_alloc, r);
+                    const is_stale = (max_ver_all[0] != 0 or max_ver_all[1] != 0) and verOrd(vp, max_ver_all) == .lt;
+                    if (is_stale) {
+                        try stale.append(g_alloc, r);
                     } else {
                         try tier1.append(g_alloc, r);
                     }
@@ -3241,9 +3365,50 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             try front.appendSlice(g_alloc, tier0.items);
             try front.appendSlice(g_alloc, tier1.items);
             try front.appendSlice(g_alloc, tier2.items);
-            if (front.items.len > 0) {
+            for (stale.items, 0..) |rv, i| {
+                var j = i;
+                while (j > 0) : (j -= 1) {
+                    const less = verOrd(versionParts(stale.items[j - 1].url), versionParts(rv.url)) == .lt;
+                    if (!less) break;
+                    stale.items[j] = stale.items[j - 1];
+                }
+                stale.items[j] = rv;
+            }
+            if (front.items.len == 0 and stale.items.len > 0) {
+                try front.appendSlice(g_alloc, stale.items);
                 try front.appendSlice(g_alloc, rest.items);
                 results.items = front.items;
+            } else if (front.items.len > 0 or stale.items.len > 0) {
+                try front.appendSlice(g_alloc, rest.items);
+                try front.appendSlice(g_alloc, stale.items);
+                results.items = front.items;
+            }
+        }
+    }
+
+    if (mode != .docs and terms.len >= 3) {
+        var distinct: List([]const u8) = .empty;
+        for (terms) |t| {
+            if (t.len < 4 and !anyDigit(t)) continue;
+            if (inList(&.{ "systematic", "review", "evidence", "study", "studies", "research", "analysis", "effect", "effects", "benefit", "benefits", "result", "results" }, t)) continue;
+            try distinct.append(g_alloc, t);
+        }
+        if (distinct.items.len >= 2) {
+            var kept: List(Res) = .empty;
+            for (results.items) |r| {
+                var title_ok = false;
+                var snip_hits: usize = 0;
+                for (distinct.items) |t| {
+                    const stem_ok = t.len >= 6 and (containsCi(r.title, t[0..6]) or containsCi(r.url, t[0..6]) or containsCi(r.snippet, t[0..6]));
+                    if (containsCi(r.title, t) or containsCi(r.url, t) or (t.len >= 6 and (containsCi(r.title, t[0..6]) or containsCi(r.url, t[0..6])))) title_ok = true;
+                    if (containsCi(r.snippet, t) or stem_ok) snip_hits += 1;
+                }
+                if (title_ok or snip_hits >= 2) try kept.append(g_alloc, r);
+            }
+            if (kept.items.len > 0) {
+                results.items = kept.items;
+            } else if (distinct.items.len >= 3) {
+                return false;
             }
         }
     }
@@ -3425,9 +3590,25 @@ fn printFetchFail(out: *std.Io.Writer.Allocating, url: []const u8) !void {
         try out.writer.print("qany: could not fetch {s}\n", .{url});
     }
 }
+fn isYoutube(url: []const u8) bool {
+    const h = hostOf(url);
+    return eqlCi(h, "youtube.com") or eqlCi(h, "www.youtube.com") or eqlCi(h, "m.youtube.com") or eqlCi(h, "youtu.be") or eqlCi(h, "www.youtu.be");
+}
+fn youtubeFetch(url: []const u8) ?[]const u8 {
+    if (!isYoutube(url)) return null;
+    const enc = percentEncode(url, false) catch return null;
+    const u = std.fmt.allocPrint(g_alloc, "https://www.youtube.com/oembed?url={s}&format=json", .{enc}) catch return null;
+    const f = get(u) catch return null;
+    if (!statusOk(f.status)) return null;
+    const title = jsonField(f.body, "title") orelse return null;
+    if (jsonField(f.body, "author_name")) |a| {
+        return std.fmt.allocPrint(g_alloc, "{s}\nby {s}", .{ title, a }) catch null;
+    }
+    return title;
+}
 fn runFetch(out: *std.Io.Writer.Allocating, url_raw: []const u8) !bool {
-    const url = withScheme(trim(url_raw));
-    for ([_]*const fn ([]const u8) ?[]const u8{ githubFetch, redditFetch, xFetch }) |special| {
+    const url = withScheme(urlishToken(url_raw));
+    for ([_]*const fn ([]const u8) ?[]const u8{ githubFetch, redditFetch, xFetch, youtubeFetch }) |special| {
         if (special(url)) |text| {
             const shown = truncateWords(text, 20000);
             try out.writer.print("{s}\n", .{shown});
@@ -3435,6 +3616,7 @@ fn runFetch(out: *std.Io.Writer.Allocating, url_raw: []const u8) !bool {
             return true;
         }
     }
+    if (isYoutube(url)) return false;
     const p = fetchPage(url) orelse return false;
     if (trim(p.text).len == 0) return false;
     if (p.title.len > 0) try out.writer.print("{s}\n\n", .{p.title});
@@ -3499,21 +3681,48 @@ fn run(init: std.process.Init) !u8 {
         try out.writer.print("{s}", .{usage});
     } else {
         const input = try std.mem.join(g_alloc, " ", args);
-        const trimmed = trim(input);
+        var trimmed = trim(input);
+        while (trimmed.len >= 2 and ((trimmed[0] == '"' and trimmed[trimmed.len - 1] == '"') or (trimmed[0] == '\'' and trimmed[trimmed.len - 1] == '\''))) {
+            trimmed = trim(trimmed[1 .. trimmed.len - 1]);
+        }
         const fw = firstWord(trimmed);
         var handled = true;
         if (trimmed.len == 0) {
             try out.writer.print("qany: no query\n{s}", .{usage});
             code = 2;
-        } else if (eqlCi(trimmed, "help") or eqlCi(trimmed, "-h") or eqlCi(trimmed, "--help")) {
+        } else if (eqlCi(fw.word, "help") or eqlCi(fw.word, "-h") or eqlCi(fw.word, "--help") or eqlCi(fw.word, "-help")) {
             try out.writer.print("{s}", .{usage});
-        } else if ((eqlCi(fw.word, "fetch") or eqlCi(fw.word, "get") or eqlCi(fw.word, "open")) and (fw.rest.len == 0 or looksLikeUrl(firstWord(fw.rest).word) or std.mem.indexOfScalar(u8, fw.rest, ' ') == null)) {
+        } else if (eqlCi(trimmed, "version") or eqlCi(fw.word, "--version") or eqlCi(fw.word, "-version") or eqlCi(fw.word, "-v")) {
+            try out.writer.print("qany {s}\n", .{BUILD_VERSION});
+        } else if (trimmed[0] == '-' and trimmed.len > 1 and (std.ascii.isAlphabetic(trimmed[1]) or (trimmed[1] == '-' and trimmed.len > 2 and std.ascii.isAlphabetic(trimmed[2])))) {
+            try out.writer.print("qany: unknown option {s}\n{s}", .{ fw.word, usage });
+            code = 2;
+        } else if (eqlCi(fw.word, "fetch") or eqlCi(fw.word, "get") or eqlCi(fw.word, "open")) blk: {
             if (fw.rest.len == 0) {
                 try out.writer.print("qany: fetch needs a URL\n{s}", .{usage});
                 code = 2;
-            } else if (!try runFetch(&out, firstWord(fw.rest).word)) {
-                try printFetchFail(&out, fw.rest);
-                code = 1;
+            } else {
+                var url_tok: ?[]const u8 = null;
+                var tok_it = std.mem.tokenizeAny(u8, fw.rest, " \t");
+                while (tok_it.next()) |tok| {
+                    const clean = urlishToken(tok);
+                    if (looksLikeUrl(clean)) {
+                        url_tok = clean;
+                        break;
+                    }
+                }
+                if (url_tok == null and std.mem.indexOfScalar(u8, fw.rest, ' ') == null) {
+                    url_tok = urlishToken(fw.rest);
+                }
+                if (url_tok) |u| {
+                    if (!try runFetch(&out, u)) {
+                        try printFetchFail(&out, u);
+                        code = 1;
+                    }
+                } else {
+                    handled = false;
+                    break :blk;
+                }
             }
         } else if (eqlCi(fw.word, "search")) {
             if (fw.rest.len == 0) {
@@ -3542,6 +3751,11 @@ fn run(init: std.process.Init) !u8 {
         } else if (looksLikeUrl(trimmed)) {
             if (!try runFetch(&out, trimmed)) {
                 try printFetchFail(&out, trimmed);
+                code = 1;
+            }
+        } else if (fetchVerbUrl(trimmed)) |u| {
+            if (!try runFetch(&out, u)) {
+                try printFetchFail(&out, u);
                 code = 1;
             }
         } else if (secondWord(trimmed)) |sw| blk: {
