@@ -57,6 +57,8 @@ Explicit forms also work: `qany search <query>`, `qany fetch <url>`, `qany docs 
 ## How it works
 
 Fetch strips boilerplate (script/style/nav/header/footer) to readable text.
+PDF URLs return their extracted text (FlateDecode contents decoded through
+each font's ToUnicode map).
 GitHub repo URLs return the README (via `raw.githubusercontent.com`); GitHub
 `/blob/` URLs return the raw file. Reddit post URLs return the post and
 comments from the keyless Arctic Shift archive, and X status URLs return the
