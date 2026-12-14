@@ -1830,6 +1830,9 @@ fn isCommunityHost(host: []const u8) bool {
 fn ecoHostOk(host: []const u8, eco: []const u8) bool {
     return containsCi(host, eco) and !isLocalizedSubdomain(host, eco) and !isCommunityHost(host);
 }
+fn isDocsishUrl(url: []const u8) bool {
+    return startsWithCi(hostOf(url), "docs.") or indexOfCi(url, "/docs/", 0) != null or indexOfCi(url, "/documentation/", 0) != null;
+}
 fn hostHasEcoName(host: []const u8, name: []const u8) bool {
     var it = std.mem.splitScalar(u8, host, '.');
     while (it.next()) |lab| {
@@ -2211,6 +2214,12 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             }
         }
     }
+    if (mode == .docs and extractVersion(query) == null and !containsCi(query, "documentation")) {
+        const dq = try std.mem.concat(g_alloc, u8, &.{ query, " documentation" });
+        const enc = try percentEncode(dq, false);
+        const u = try std.fmt.allocPrint(g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc});
+        _ = getParse(u, parseDDG, &results);
+    }
     {
         const enc = try percentEncode(query, false);
         const u = try std.fmt.allocPrint(g_alloc, "https://search.marginalia.nu/search?query={s}", .{enc});
@@ -2394,28 +2403,14 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     var per_source: List(Sent) = .empty;
     var best_from_relaxed = false;
     for (0..2) |pass| {
-        if (pass == 1 and (best != null or mode != .docs or eco == null or eco_stale)) break;
+        if (pass == 1 and (best != null or mode != .docs or eco_stale)) break;
         const docs_relaxed = pass == 1;
         for (doc_texts.items, 0..) |text, di| {
             const ridx = doc_res_idx.items[di];
             if (mode == .docs and !eco_stale and !docs_relaxed) {
-                if (eco) |e| {
-                    const rh2 = hostOf(results.items[ridx].url);
-                    if (!ecoHostOk(rh2, e)) continue;
-                }
-            }
-            if (mode == .docs and eco_stale) {
-                if (eco) |e| {
-                    const src = results.items[ridx];
-                    const rh3 = hostOf(src.url);
-                    if (!ecoHostOk(rh3, e)) {
-                        const vu = versionParts(src.url);
-                        const vt = versionParts(src.title);
-                        const has_v = (vu[0] != 0 or vu[1] != 0) or (vt[0] != 0 or vt[1] != 0);
-                        const docsish = containsCi(rh3, "docs.") or containsCi(src.url, "/docs/") or containsCi(src.url, "/documentation/");
-                        if (!has_v and !docsish) continue;
-                    }
-                }
+                const src_url = results.items[ridx].url;
+                const eco_ok = if (eco) |e| ecoHostOk(hostOf(src_url), e) else false;
+                if (!eco_ok and !isDocsishUrl(src_url)) continue;
             }
             const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
             const bonus = rank_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
@@ -2472,7 +2467,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             if (shown_ev > 0) try out.writer.print("\n", .{});
         }
     } else if (best) |b| {
-        const docs_ok = mode != .docs or eco == null or eco_stale or best_from_relaxed or ecoHostOk(hostOf(results.items[doc_res_idx.items[b.doc]].url), eco.?);
+        const docs_ok = mode != .docs or eco == null or eco_stale or best_from_relaxed or isDocsishUrl(results.items[doc_res_idx.items[b.doc]].url) or ecoHostOk(hostOf(results.items[doc_res_idx.items[b.doc]].url), eco.?);
         const hits_ok = b.hits >= min_hits or (terms.len == 2 and b.hits == 1 and b.pat) or (b.hits >= 1 and b.hits + 1 >= min_hits and min_hits <= 2 and b.spat) or (why_how and b.hits >= 1 and b.pat) or b.tail or b.won;
         if (terms.len > 1 and b.score > 4.0 and hits_ok and docs_ok) {
             var toks: List([]const u8) = .empty;
