@@ -29,7 +29,7 @@ You can find the release history in [CHANGELOG.md](CHANGELOG.md).
 curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex
-# npm/bun (any OS; needs Node >= 18/bun at install time)
+# npm/bun (any OS; needs Node >= 24/bun at install time)
 npm i -g @qexle/qany        # or: bun i -g @qexle/qany
 ```
 

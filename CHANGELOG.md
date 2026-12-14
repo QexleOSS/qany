@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file. We list the
 
 ## [Unreleased]
 
+### Changed
+
+- The npm launcher needs Node 24 or newer at install time. The package engine floor and the release workflow drop Node 18, 20, and 22.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
