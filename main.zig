@@ -943,9 +943,9 @@ fn queryTermsMax(query: []const u8, max_terms: usize) ![][]const u8 {
     var terms: List([]const u8) = .empty;
     var i: usize = 0;
     while (i < query.len and terms.items.len < max_terms) {
-        while (i < query.len and !isAlnum(query[i]) and query[i] != '\'' and query[i] != '-') i += 1;
+        while (i < query.len and !isAlnum(query[i]) and query[i] < 0x80 and query[i] != '\'' and query[i] != '-') i += 1;
         const start = i;
-        while (i < query.len and (isAlnum(query[i]) or query[i] == '\'' or query[i] == '-')) i += 1;
+        while (i < query.len and (isAlnum(query[i]) or query[i] >= 0x80 or query[i] == '\'' or query[i] == '-')) i += 1;
         if (i - start < 2) continue;
         const w = trim(query[start..i]);
         if (isStop(w)) continue;
@@ -1206,7 +1206,7 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                                 var wend = p + plen;
                                 while (wend < cand.len and isAlnum(cand[wend])) wend += 1;
                                 const suffix = cand[p + plen .. wend];
-                                var ok = inList(&.{ "", "s", "es", "d", "ed", "ing", "ion", "ions", "ate", "ated", "ates", "ating", "er", "ers", "est", "ly", "ness", "ment", "ments", "ity", "y", "ies", "or", "ors" }, suffix);
+                                var ok = inList(&.{ "", "s", "es", "d", "ed", "ing", "ion", "ions", "ate", "ated", "ates", "ating", "er", "ers", "est", "ly", "ness", "ment", "ments", "ity", "y", "ies", "or", "ors", "ve" }, suffix);
                                 if (ok and tokenIsOtherTerm(cand, p, terms, ti)) ok = false;
                                 if (ok) {
                                     hp = p;
@@ -1293,7 +1293,7 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                     }
                 }
                 var boilerplate = tail_weak;
-                if (containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of" })) boilerplate = true;
+                if (containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know" })) boilerplate = true;
                 if (!boilerplate and why_how) {
                     if (indexOfCi(cand, " because ", 0)) |bp2| {
                         const pre = cand[0..bp2];
@@ -1348,7 +1348,10 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                     }
                 }
                 const cand_digit_early = anyDigit(cand);
-                if (containsAny(cand, &.{ "//", "->", "{", "}" })) boilerplate = true;
+                if (containsAny(cand, &.{ "//", "->", "{", "}", "\\" })) boilerplate = true;
+                for ([_][]const u8{ " the.", " a.", " an.", " to.", " and.", " or.", " of.", " is.", " are.", " with.", " for." }) |suf| {
+                    if (disp.len > suf.len and eqlCi(disp[disp.len - suf.len ..], suf)) boilerplate = true;
+                }
                 if (!cand_digit_early and std.mem.indexOf(u8, cand, " = ") != null) boilerplate = true;
                 if (!boilerplate and need_digit and containsCi(disp, "need to know")) boilerplate = true;
                 {
@@ -1413,7 +1416,11 @@ fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32,
                                 }
                             }.f;
                             const after = trim(disp[colon + 2 ..]);
-                            const title_lead = startsWithCi(after, "a ") or startsWithCi(after, "an ") or startsWithCi(after, "the ") or startsWithCi(after, "this ") or startsWithCi(after, "its ") or containsCi(disp[0..colon], " vs ") or containsCi(disp[0..colon], " versus ");
+                            var after_commas: usize = 0;
+                            for (after) |ch| {
+                                if (ch == ',') after_commas += 1;
+                            }
+                            const title_lead = startsWithCi(after, "a ") or startsWithCi(after, "an ") or startsWithCi(after, "the ") or startsWithCi(after, "this ") or startsWithCi(after, "its ") or containsCi(disp[0..colon], " vs ") or containsCi(disp[0..colon], " versus ") or after_commas >= 2;
                             if (!hasAux(disp[0..colon]) and !hasAux(after) and title_lead) boilerplate = true;
                         }
                     }
@@ -2245,7 +2252,8 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     const current_val = maxYearIn(query) == 0 and (containsCi(query, "population") or containsCi(query, "price") or containsCi(query, "cost") or containsCi(query, "today") or containsCi(query, "current") or containsCi(query, "latest"));
     const min_hits: usize = blk: {
         const base: usize = if (terms.len < 2) 1 else @max(2, (terms.len + 1) / 2);
-        break :blk if (need_digit and base > 2) base - 1 else base;
+        const last_intent = terms.len > 0 and anyInList(terms[terms.len - 1 ..], &.{ "example", "examples", "syntax", "definition", "meaning", "code" });
+        break :blk if ((need_digit or last_intent) and base > 2) base - 1 else base;
     };
     const why_how = blk: {
         const fwq = firstWord(trim(query)).word;
