@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/QexleOSS/qany/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/QexleOSS/qany?style=flat-square"></a>
   <a href="https://github.com/QexleOSS/qany/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/QexleOSS/qany?style=flat-square"></a>
-  <a href="https://www.npmjs.com/package/@qexle/qany"><img alt="npm version" src="https://img.shields.io/npm/v/@qexle/qany?style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/@qexle/qany"><img alt="npm downloads" src="https://img.shields.io/npm/dt/%40qexle%2Fqany?style=flat-square&label=npm%20downloads"></a>
   <img alt="Zig 0.17.1" src="https://img.shields.io/badge/zig-0.17.1-9caf88?style=flat-square">
 </p>
 
@@ -15,7 +15,7 @@ Zero-dependency keyless web search & fetch in one Zig file (`main.zig`, stdlib o
 No API keys/accounts/cache files/config. 1 static binary for you to install.
 
 <p align="center">
-  <img src="https://i.imageupload.app/cc41f228b1e3544cc74b.gif" alt="qany demo (search, docs, and fetch in a terminal)" width="640">
+  <img src="https://i.imageupload.app/e0c176686e184bfc3c0a.gif" alt="qany demo (search, docs, fetch & research in a terminal)" width="640">
 </p>
 
 ## Install
