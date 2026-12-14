@@ -22,6 +22,7 @@ No API keys/accounts/cache files/config. 1 static binary for you to install.
 
 Prebuilt binaries for Linux (x86_64/aarch64), macOS (x86_64/arm64), and
 Windows (x86_64/arm64) are on the [Releases page](https://github.com/QexleOSS/qany/releases).
+You can find the release history in [CHANGELOG.md](CHANGELOG.md).
 
 ```sh
 # Linux/macOS
@@ -47,17 +48,21 @@ qany https://github.com/owner/repo   # a URL           -> fetch as clean text
 qany docs zig http client            # docs + topic    -> official docs, latest first
 qany zig docs http client            # same, other order
 qany docs python 3.11 asyncio gather # name a version  -> that exact version, not latest
+qany research quantum computing history # deeper       -> up to 10 pages fetched, evidence per source
 ```
 
-Explicit forms also work: `qany search <query>`, `qany fetch <url>`, `qany docs <query>`.
+Explicit forms also work: `qany search <query>`, `qany fetch <url>`, `qany docs <query>`, `qany research <query>`.
 `qany` or `qany help` prints usage.
 
 ## How it works
 
 Fetch strips boilerplate (script/style/nav/header/footer) to readable text.
 GitHub repo URLs return the README (via `raw.githubusercontent.com`); GitHub
-`/blob/` URLs return the raw file. If a live fetch is refused, qany falls back
-to the matching Wayback Machine snapshot.
+`/blob/` URLs return the raw file. Reddit post URLs return the post and
+comments from the keyless Arctic Shift archive, and X status URLs return the
+tweet via X's syndication endpoint, because both sites block direct fetch.
+If a live fetch is refused, qany falls back to the matching Wayback Machine
+snapshot.
 
 Search fuses results from DuckDuckGo Lite (workhorse web index), Brave (429s
 stdlib-TLS clients from many IPs; fused when it answers), Marginalia (HTML
@@ -74,12 +79,18 @@ It notes when the winning sentence's salient terms also appear in another
 independent source (that's only token overlap, not agreement with the claim),
 so qany says "matching terms in N other source(s)" rather than corroborated.
 
-Docs mode boosts official-looking hosts (`docs.*`, `/docs/`, known ecosystem
-hosts like `ziglang.org`), prefers `/latest/`/`/stable/` URLs, and demotes old
+Docs mode boosts official-looking hosts (`docs.*`, `/docs/`, and the host
+qany infers for the named ecosystem from the results, e.g. `zig` →
+`ziglang.org`), prefers `/latest/`/`/stable/` URLs, and demotes old
 versioned paths unless you named a version (e.g., `qany docs python 3.11 …`) the exact-version pages get boosted & `/latest/`
-loses. For known ecosystems it also
+loses. When qany identifies that host, it
 probes the official `llms-full.txt`/`llms.txt` (latest by definition) and
 answers verbatim from it when present.
+
+Research mode runs search with higher limits and lower hit and score
+bars. It fetches up to 10 pages (one per host), lists 20 results, and
+prints up to six top-scoring sentences, one per source, with duplicates
+dropped. Sources that disagree stay visible.
 
 ## Star history
 

@@ -61,7 +61,6 @@
           --s10: 40px;
           --s12: 48px;
           --s16: 64px;
-          /* radius system: controls 8/fields+panels 12/surfaces 20/chips pill. Nested: inner = outer - padding. */
           --r-sm: 8px;
           --r-md: 12px;
           --r-lg: 20px;
@@ -1064,7 +1063,6 @@
           text-decoration: underline;
         }
 
-        /* mobile bottom tab bar (native pattern, replaces stacked desktop nav) */
         .tabbar {
           display: none;
         }
@@ -1124,7 +1122,6 @@
   <body>
     <a class="skip-link" href="#try">Skip to the qany demo</a>
 
-    <!-- one inline icon set: 24 grid, 1.8 stroke, centered by eye -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <defs>
         <symbol
@@ -1754,7 +1751,6 @@ yarn global add @qexle/qany"
         promptLine = $("#promptLine"),
         runBtn = $("#runBtn");
 
-      /* routing (mirrors qany.zig) */
       let forcedMode = "auto";
       function looksLikeUrl(s) {
         const t = s.trim();
@@ -1880,7 +1876,6 @@ yarn global add @qexle/qany"
               btn.classList.remove("copied");
             }, 1600);
           } else {
-            /* icon-only: swap the glyph, never the size */
             const use = btn.querySelector("use");
             const prev = use && use.getAttribute("href");
             if (use && prev) {
@@ -2081,7 +2076,6 @@ yarn global add @qexle/qany"
           );
       }
 
-      /* live sources: browser-reachable subset */
       async function liveWikiSearch(query) {
         const u =
           "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json&origin=*&gsrsearch=" +
@@ -2139,7 +2133,6 @@ yarn global add @qexle/qany"
           label: null,
         };
       }
-      /* html -> text, mirroring qany.zig's boilerplate strip */
       function htmlToText(html, baseUrl) {
         const doc = new DOMParser().parseFromString(html, "text/html");
         doc
@@ -2194,7 +2187,6 @@ yarn global add @qexle/qany"
         return { ...out, text: out.text.slice(0, 20000), viaWayback: true };
       }
 
-      /* sample data: format demo only, not live results */
       const SAMPLES = [
         {
           match: (q) => /yazidi/i.test(q),

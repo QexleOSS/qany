@@ -1,28 +1,21 @@
-// Build: zig build-exe -O ReleaseFast main.zig -femit-bin=qany
-
 const std = @import("std");
 const Alloc = std.mem.Allocator;
 const List = std.ArrayList;
 
-// Candid declared UA: a browser UA with std's non-browser TLS fingerprint triggers 429s
-// (verified live vs Wikipedia/Brave). Declared clients are welcomed.
 const UA = "qany/1.0 (+personal CLI search; keyless web)";
 const ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
-// Process-lifetime globals: single-threaded CLI, keeps signatures tiny.
-// shortcut: sequential sources (~1-3s). Parallel fetch needs per-thread Io
-// semantics in Zig 0.17 that are a correctness risk; revisit if latency hurts,
-// upgrade = one worker thread per source with its own ArenaAllocator+Client.
 var g_alloc: Alloc = undefined;
 var g_client: std.http.Client = undefined;
 var g_marg_key: []const u8 = "";
-var g_marg_explicit: bool = false; // api2 runs only with your own MARGINALIA_API_KEY. No bundled default: the shared "public" key quota-429s constantly, and keyless HTML search always runs.
+var g_last_fetch_status: u32 = 0;
+var g_marg_explicit: bool = false;
 
 const Res = struct {
     title: []const u8,
     url: []const u8,
     snippet: []const u8,
-    key: []const u8, // normalized url for dedupe/fusion
+    key: []const u8,
     score: f32 = 0,
 };
 
@@ -30,11 +23,7 @@ fn lower(c: u8) u8 {
     return if (c >= 'A' and c <= 'Z') c + 32 else c;
 }
 fn eqlCi(a: []const u8, b: []const u8) bool {
-    if (a.len != b.len) return false;
-    for (a, b) |x, y| {
-        if (lower(x) != lower(y)) return false;
-    }
-    return true;
+    return std.ascii.eqlIgnoreCase(a, b);
 }
 fn startsWithCi(s: []const u8, prefix: []const u8) bool {
     return s.len >= prefix.len and eqlCi(s[0..prefix.len], prefix);
@@ -70,21 +59,67 @@ fn trim(s: []const u8) []const u8 {
 fn isAlnum(c: u8) bool {
     return std.ascii.isAlphanumeric(c);
 }
-fn collapseWs(s: []const u8) ![]const u8 {
-    var out: List(u8) = .empty;
-    var last_space = true;
-    for (s) |c| {
-        if (c == ' ' or c == '\t' or c == '\r' or c == '\n') {
-            if (!last_space) {
-                try out.append(g_alloc, ' ');
-                last_space = true;
-            }
-        } else {
-            try out.append(g_alloc, c);
-            last_space = false;
+fn containsAnyCi(hay: []const u8, list: []const []const u8) bool {
+    for (list) |p| {
+        if (containsCi(hay, p)) return true;
+    }
+    return false;
+}
+fn startsWithAnyCi(s: []const u8, list: []const []const u8) bool {
+    for (list) |p| {
+        if (startsWithCi(s, p)) return true;
+    }
+    return false;
+}
+fn containsAny(hay: []const u8, list: []const []const u8) bool {
+    for (list) |p| {
+        if (std.mem.indexOf(u8, hay, p) != null) return true;
+    }
+    return false;
+}
+fn anyInList(terms: []const []const u8, list: []const []const u8) bool {
+    for (terms) |t| {
+        for (list) |w| {
+            if (eqlCi(t, w)) return true;
         }
     }
-    return trim(out.items);
+    return false;
+}
+fn allDigits(s: []const u8) bool {
+    if (s.len == 0) return false;
+    for (s) |c| {
+        if (c < '0' or c > '9') return false;
+    }
+    return true;
+}
+fn anyDigit(s: []const u8) bool {
+    for (s) |c| {
+        if (c >= '0' and c <= '9') return true;
+    }
+    return false;
+}
+const Tok = struct { tok: []const u8, start: usize };
+fn nextTok(text: []const u8, pos: *usize) ?Tok {
+    while (pos.* < text.len and !isAlnum(text[pos.*])) pos.* += 1;
+    if (pos.* >= text.len) return null;
+    const st = pos.*;
+    while (pos.* < text.len and isAlnum(text[pos.*])) pos.* += 1;
+    return .{ .tok = text[st..pos.*], .start = st };
+}
+fn verOrd(a: [3]u32, b: [3]u32) std.math.Order {
+    for (0..3) |i| {
+        if (a[i] != b[i]) return std.math.order(a[i], b[i]);
+    }
+    return .eq;
+}
+fn verMax(a: [3]u32, b: [3]u32) [3]u32 {
+    return if (verOrd(a, b) == .lt) b else a;
+}
+fn collapseWs(s: []const u8) ![]const u8 {
+    var toks: List([]const u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, s, " \t\r\n");
+    while (it.next()) |t| try toks.append(g_alloc, t);
+    return std.mem.join(g_alloc, " ", toks.items);
 }
 fn truncateWords(s: []const u8, max: usize) []const u8 {
     if (s.len <= max) return s;
@@ -157,21 +192,16 @@ fn normKey(url: []const u8) ![]const u8 {
 }
 
 fn utf8Encode(cp: u32, out: *List(u8)) !void {
-    if (cp < 0x80) {
-        try out.append(g_alloc, @intCast(cp));
-    } else if (cp < 0x800) {
-        try out.append(g_alloc, @intCast(0xC0 | (cp >> 6)));
-        try out.append(g_alloc, @intCast(0x80 | (cp & 0x3F)));
-    } else if (cp < 0x10000) {
-        try out.append(g_alloc, @intCast(0xE0 | (cp >> 12)));
-        try out.append(g_alloc, @intCast(0x80 | ((cp >> 6) & 0x3F)));
-        try out.append(g_alloc, @intCast(0x80 | (cp & 0x3F)));
-    } else {
-        try out.append(g_alloc, @intCast(0xF0 | (cp >> 18)));
-        try out.append(g_alloc, @intCast(0x80 | ((cp >> 12) & 0x3F)));
-        try out.append(g_alloc, @intCast(0x80 | ((cp >> 6) & 0x3F)));
-        try out.append(g_alloc, @intCast(0x80 | (cp & 0x3F)));
+    var buf: [4]u8 = undefined;
+    if (cp <= 0x10FFFF) {
+        if (std.unicode.utf8Encode(@intCast(cp), &buf)) |n| {
+            try out.appendSlice(g_alloc, buf[0..n]);
+            return;
+        } else |_| {}
     }
+    try out.append(g_alloc, @intCast(0xE0 | (cp >> 12)));
+    try out.append(g_alloc, @intCast(0x80 | ((cp >> 6) & 0x3F)));
+    try out.append(g_alloc, @intCast(0x80 | (cp & 0x3F)));
 }
 fn hexVal(c: u8) ?u32 {
     if (c >= '0' and c <= '9') return c - '0';
@@ -179,7 +209,6 @@ fn hexVal(c: u8) ?u32 {
     if (c >= 'A' and c <= 'F') return c - 'A' + 10;
     return null;
 }
-// Parse a JSON string starting right after its opening quote. Returns value + end index (after closing quote).
 fn jsonStringAt(body: []const u8, start: usize) !struct { val: []const u8, end: usize } {
     var out: List(u8) = .empty;
     var i = start;
@@ -253,7 +282,6 @@ fn appendCp(out: *List(u8), cp: u32) !void {
     if (cp == 0 or cp > 0x10FFFF) return;
     try utf8Encode(cp, out);
 }
-// Common named HTML entities beyond amp/lt/gt/quot/apos/nbsp (handled inline):
 fn namedEntity(ent: []const u8) ?[]const u8 {
     const table = [_][2][]const u8{
         .{ "ndash", "\u{2013}" },
@@ -383,7 +411,6 @@ fn htmlToText(html: []const u8) ![]const u8 {
             const name_start = j;
             while (j < html.len and isAlnum(html[j])) j += 1;
             const name = html[name_start..j];
-            // '>' inside a quoted attribute does not end the tag (Wikipedia data-mw JSON would leak as content).
             const gt = blk: {
                 var quote: u8 = 0;
                 var scan = i + 1;
@@ -414,15 +441,7 @@ fn htmlToText(html: []const u8) ![]const u8 {
                 skip_depth = 1;
                 skip_len = @min(name.len, skip_buf.len);
                 for (name[0..skip_len], 0..) |ch, k| skip_buf[k] = lower(ch);
-            } else if (!closing and !self_closing and blk: {
-                // Language-menu/TOC blocks are junk lines inside good content regions.
-                const chunk = html[i .. i + gt + 1];
-                // infobox/hatnote/thumbcaption fact boxes would swamp the lead paragraph.
-                for ([_][]const u8{ "p-lang", "interlanguage", "language-selector", "vector-toc", "id=\"toc\"", "infobox", "hatnote", "thumbcaption" }) |p| {
-                    if (containsCi(chunk, p)) break :blk true;
-                }
-                break :blk false;
-            }) {
+            } else if (!closing and !self_closing and containsAnyCi(html[i .. i + gt + 1], &.{ "p-lang", "interlanguage", "language-selector", "vector-toc", "id=\"toc\"", "infobox", "hatnote", "thumbcaption", "navbox", "sphinxsidebar", "sidebar ", "sidebar\"" })) {
                 skipping = true;
                 skip_depth = 1;
                 skip_len = @min(name.len, skip_buf.len);
@@ -465,13 +484,16 @@ fn htmlToText(html: []const u8) ![]const u8 {
             continue;
         }
         if (c == ' ' or c == '\t' or c == '\r') {
+            if (in_pre) {
+                try out.append(g_alloc, c);
+                i += 1;
+                continue;
+            }
             if (out.items.len > 0 and out.items[out.items.len - 1] != ' ' and out.items[out.items.len - 1] != '\n') try out.append(g_alloc, ' ');
             i += 1;
             continue;
         }
         if (c == '\n') {
-            // Raw source newlines are formatting, not structure: collapse to a
-            // space so '\n' in the output means a block boundary (keeps <pre>).
             if (in_pre) {
                 if (out.items.len > 0 and out.items[out.items.len - 1] != '\n') try out.append(g_alloc, '\n');
             } else if (out.items.len > 0 and out.items[out.items.len - 1] != ' ' and out.items[out.items.len - 1] != '\n') {
@@ -504,15 +526,17 @@ fn countOccurrences(hay: []const u8, needle: []const u8) usize {
     }
     return n;
 }
-// Prefer <main>, else a lone <article>, else whole body. shortcut: no density
-// scoring; nav/header/footer/script removal + block lines carries most pages.
 fn bodyToText(body: []const u8) ![]const u8 {
     var region = body;
+    var is_wiki = false;
     if (indexOfCi(body, "id=\"mw-content-text\"", 0)) |m| {
-        // Wikipedia article lives in #mw-content-text; <main> wraps menus that swamp fetch output.
-        // Anchor on the id attribute: a bare search first hits TOC mentions.
+        is_wiki = true;
         const start = (std.mem.indexOfScalar(u8, body[m..], '>') orelse 0) + m + 1;
         const end = indexOfCi(body, "printfooter", m) orelse @min(body.len, m + 800_000);
+        region = body[start..end];
+    } else if (indexOfCi(body, "role=\"main\"", 0)) |m| {
+        const start = (std.mem.indexOfScalar(u8, body[m..], '>') orelse 0) + m + 1;
+        const end = indexOfCi(body, "sphinxsidebar", m) orelse indexOfCi(body, "</body>", m) orelse @min(body.len, m + 500_000);
         region = body[start..end];
     } else if (indexOfCi(body, "<main", 0)) |m| {
         const end = indexOfCi(body, "</main>", m) orelse @min(body.len, m + 500_000);
@@ -523,7 +547,8 @@ fn bodyToText(body: []const u8) ![]const u8 {
             region = body[m..end];
         }
     }
-    return try stripCitations(try htmlToText(region));
+    const text = try htmlToText(region);
+    return if (is_wiki) try stripCitations(text) else text;
 }
 fn stripCitations(text: []const u8) ![]const u8 {
     var out: List(u8) = .empty;
@@ -552,15 +577,33 @@ fn statusOk(s: std.http.Status) bool {
     const c = @backingInt(s);
     return c >= 200 and c < 400;
 }
-// shortcut: no timeout knob exists on std.http.Client.FetchOptions in 0.17;
-// a hung origin stalls until TCP gives up. Revisit if std exposes one.
 fn get(url: []const u8) !Fetched {
     return fetchH(url, &.{.{ .name = "Accept", .value = ACCEPT }});
 }
 fn getAccept(url: []const u8, accept: []const u8) !Fetched {
     return fetchH(url, &.{.{ .name = "Accept", .value = accept }});
 }
-fn fetchH(url: []const u8, extra: []const std.http.Header) !Fetched {
+const FETCH_TIMEOUT_MS: u64 = 10_000;
+var g_any_ok: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
+fn waitDone(done: *std.atomic.Value(bool)) bool {
+    var waited: u64 = 0;
+    while (waited < FETCH_TIMEOUT_MS) : (waited += 10) {
+        if (done.load(.acquire)) return true;
+        std.Io.sleep(g_client.io, .{ .nanoseconds = 10_000_000 }, .awake) catch {};
+    }
+    return done.load(.acquire);
+}
+const FetchSlot = struct {
+    url: []const u8,
+    extra: []const std.http.Header,
+    result: ?Fetched = null,
+    done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+};
+fn fetchWorker(slot: *FetchSlot) void {
+    slot.result = fetchDirect(slot.url, slot.extra) catch null;
+    slot.done.store(true, .release);
+}
+fn fetchDirect(url: []const u8, extra: []const std.http.Header) !Fetched {
     var aw = std.Io.Writer.Allocating.init(g_alloc);
     const r = try g_client.fetch(.{
         .location = .{ .url = url },
@@ -570,7 +613,32 @@ fn fetchH(url: []const u8, extra: []const std.http.Header) !Fetched {
     });
     return .{ .status = r.status, .body = aw.written() };
 }
-fn resolveRedirect(url: []const u8) ?[]const u8 {
+fn fetchH(url: []const u8, extra: []const std.http.Header) !Fetched {
+    const slot = g_alloc.create(FetchSlot) catch return fetchDirect(url, extra);
+    slot.* = .{ .url = url, .extra = extra };
+    if (std.Thread.spawn(.{}, fetchWorker, .{slot})) |th| {
+        th.detach();
+    } else |_| {
+        return fetchDirect(url, extra);
+    }
+    if (waitDone(&slot.done)) {
+        if (slot.result) |r| {
+            if (statusOk(r.status)) g_any_ok.store(true, .release);
+            return r;
+        }
+    }
+    return error.Timeout;
+}
+const RedirSlot = struct {
+    url: []const u8,
+    result: ?[]const u8 = null,
+    done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+};
+fn redirWorker(slot: *RedirSlot) void {
+    slot.result = resolveRedirectDirect(slot.url);
+    slot.done.store(true, .release);
+}
+fn resolveRedirectDirect(url: []const u8) ?[]const u8 {
     const uri = std.Uri.parse(url) catch return null;
     var req = g_client.request(.GET, uri, .{
         .redirect_behavior = .unhandled,
@@ -583,34 +651,62 @@ fn resolveRedirect(url: []const u8) ?[]const u8 {
     const loc = res.head.location orelse return null;
     return g_alloc.dupe(u8, loc) catch return null;
 }
+fn resolveRedirect(url: []const u8) ?[]const u8 {
+    const slot = g_alloc.create(RedirSlot) catch return resolveRedirectDirect(url);
+    slot.* = .{ .url = url };
+    if (std.Thread.spawn(.{}, redirWorker, .{slot})) |th| {
+        th.detach();
+    } else |_| {
+        return resolveRedirectDirect(url);
+    }
+    if (waitDone(&slot.done)) return slot.result;
+    return null;
+}
 
 const Page = struct { title: []const u8, text: []const u8 };
-// shortcut: no robots.txt check/per-host rate limiting (single interactive
-// CLI request at a time, honest UA); revisit if used as a crawler.
 fn fetchPage(url: []const u8) ?Page {
     return fetchPageArchive(url, true);
 }
-fn fetchPageArchive(url: []const u8, allow_archive: bool) ?Page {
-    var body: ?[]const u8 = null;
-    if ((get(url) catch null)) |f| {
-        if (statusOk(f.status) and f.body.len > 0) body = f.body;
-    }
-    if (body == null and allow_archive) {
-        const enc = percentEncode(url, false) catch return null;
-        const avail_url = std.fmt.allocPrint(g_alloc, "https://archive.org/wayback/available?url={s}", .{enc}) catch return null;
-        const av = get(avail_url) catch return null;
-        if (!statusOk(av.status)) return null;
-        const ts = jsonField(av.body, "timestamp") orelse return null;
-        const snap = std.fmt.allocPrint(g_alloc, "https://web.archive.org/web/{s}id_/{s}", .{ ts, url }) catch return null;
-        const f = get(snap) catch return null;
-        if (statusOk(f.status) and f.body.len > 0) body = f.body;
-    }
-    const b = body orelse return null;
+fn waybackBody(url: []const u8) ?[]const u8 {
+    const enc = percentEncode(url, false) catch return null;
+    const avail_url = std.fmt.allocPrint(g_alloc, "https://archive.org/wayback/available?url={s}", .{enc}) catch return null;
+    const av = get(avail_url) catch return null;
+    if (!statusOk(av.status)) return null;
+    const ts = jsonField(av.body, "timestamp") orelse return null;
+    const snap = std.fmt.allocPrint(g_alloc, "https://web.archive.org/web/{s}id_/{s}", .{ ts, url }) catch return null;
+    const f = get(snap) catch return null;
+    if (statusOk(f.status) and f.body.len > 0) return f.body;
+    return null;
+}
+fn pageFromBody(b: []const u8) ?Page {
     const head = b[0..@min(b.len, 4096)];
     if (containsCi(head, "<html") or containsCi(head, "<!doctype") or containsCi(head, "<body")) {
         return .{ .title = titleOf(b) catch "", .text = bodyToText(b) catch return null };
     }
     return .{ .title = "", .text = b };
+}
+fn fetchPageArchive(url: []const u8, allow_archive: bool) ?Page {
+    var body: ?[]const u8 = null;
+    var from_archive = false;
+    if ((get(url) catch null)) |f| {
+        g_last_fetch_status = @backingInt(f.status);
+        if (statusOk(f.status) and f.body.len > 0) body = f.body;
+    }
+    if (body == null and allow_archive) {
+        if (waybackBody(url)) |wb| {
+            body = wb;
+            from_archive = true;
+        }
+    }
+    var page = pageFromBody(body orelse return null) orelse return null;
+    if (!from_archive and allow_archive and trim(page.text).len < 50) {
+        if (waybackBody(url)) |wb| {
+            if (pageFromBody(wb)) |wp| {
+                if (wp.text.len > page.text.len) page = wp;
+            }
+        }
+    }
+    return page;
 }
 
 fn addResult(list: *List(Res), title: []const u8, url: []const u8, snippet: []const u8, weight: f32, rank: usize) !void {
@@ -746,8 +842,6 @@ fn parseWiki(body: []const u8, results: *List(Res)) !void {
 }
 
 fn parseMarginalia(body: []const u8, results: *List(Res)) !void {
-    // ignore_unknown_fields is mandatory in 0.17: the default parser rejects
-    // extra metadata fields with error.UnknownField.
     const Resp = struct {
         results: []const struct {
             url: []const u8,
@@ -764,8 +858,6 @@ fn parseMarginalia(body: []const u8, results: *List(Res)) !void {
 }
 
 fn parseDDG(body: []const u8, results: *List(Res)) !void {
-    // lite + html share uddg redirect anchors; first anchor per URL carries
-    // the title, a result-snippet/result__snippet sits right after it.
     var pos: usize = 0;
     var added: usize = 0;
     var attempts: usize = 0;
@@ -802,9 +894,6 @@ fn parseDDG(body: []const u8, results: *List(Res)) !void {
 }
 
 fn parseMargHtml(body: []const u8, results: *List(Res)) !void {
-    // search.marginalia.nu results: <h2><a href="https://…">title</a></h2>,
-    // snippet in the first <p> after the title anchor (SVG favicon noise
-    // sits between results, so anchor on h2, not on the snippet).
     var pos: usize = 0;
     var added: usize = 0;
     while (added < 8) {
@@ -822,9 +911,6 @@ fn parseMargHtml(body: []const u8, results: *List(Res)) !void {
         const t_start = a_start + a_end_open + 1;
         const a_end = indexOfCi(body, "</a>", t_start) orelse break;
         pos = a_end + 4;
-        // Real result anchors carry rel="noopener noreferrer"; help/footer
-        // h2s on zero-result pages link out without it. Require it, and
-        // never emit Marginalia's own host as a "result".
         if (indexOfCi(body[a_start..t_start], "rel=\"noopener", 0) == null) continue;
         if (eqlCi(hostOf(url), "search.marginalia.nu")) continue;
         if (!startsWithCi(url, "http")) continue;
@@ -845,12 +931,9 @@ fn parseMargHtml(body: []const u8, results: *List(Res)) !void {
     }
 }
 
-const stopwords = [_][]const u8{ "a", "an", "the", "of", "how", "what", "where", "when", "why", "who", "did", "does", "do", "is", "are", "was", "were", "to", "in", "on", "for", "from", "with", "and", "or", "be", "been", "it", "its", "this", "that", "can", "i", "you", "me", "my", "about", "tell", "give", "please", "search", "find", "at", "by", "up", "we", "us", "vs", "no", "am", "as", "if", "so" };
+const stopwords = [_][]const u8{ "a", "an", "the", "of", "how", "what", "where", "when", "why", "who", "which", "whose", "whom", "did", "does", "do", "is", "are", "was", "were", "to", "in", "on", "for", "from", "with", "and", "or", "be", "been", "it", "its", "this", "that", "can", "i", "you", "me", "my", "about", "tell", "give", "please", "search", "find", "at", "by", "up", "we", "us", "vs", "no", "am", "as", "if", "so", "explained", "explain", "simply", "easily" };
 fn isStop(w: []const u8) bool {
-    for (stopwords) |s| {
-        if (eqlCi(s, w)) return true;
-    }
-    return false;
+    return inList(&stopwords, w);
 }
 fn queryTerms(query: []const u8) ![][]const u8 {
     return queryTermsMax(query, 8);
@@ -874,11 +957,8 @@ fn queryTermsMax(query: []const u8, max_terms: usize) ![][]const u8 {
     return terms.items;
 }
 fn shortQueryTerms(query: []const u8) ![][]const u8 {
-    const generic = [_][]const u8{ "would", "could", "should", "shall", "will", "one", "make", "makes", "made", "get", "gets", "got", "use", "uses", "using", "used", "want", "wants", "need", "needs", "know", "like", "way", "thing", "things", "doesnt", "dont", "cant", "wont", "isnt", "arent", "really", "just", "much", "many", "also", "via", "per", "keep", "keeps", "getting", "even", "still", "already", "after", "before", "fix", "explain", "help" };
+    const generic = [_][]const u8{ "would", "could", "should", "shall", "will", "one", "make", "makes", "made", "get", "gets", "got", "use", "uses", "using", "used", "want", "wants", "need", "needs", "know", "like", "way", "thing", "things", "doesnt", "dont", "cant", "wont", "isnt", "arent", "really", "just", "much", "many", "also", "via", "per", "keep", "keeps", "getting", "even", "still", "already", "after", "before", "fix", "explain", "help", "building", "build", "handle", "handling", "implement", "implementing", "create", "creating", "difference", "differences", "between", "beginner", "beginners", "including", "each" };
     var out: List([]const u8) = .empty;
-    // Scan past the first 8 tokens: in a long LLM-style question the salient
-    // terms ("pip install") sit after filler ("keep getting ... even after
-    // pip install"), and the old 8-term cap never reached them.
     for (try queryTermsMax(query, 24)) |t| {
         if (out.items.len >= 8) break;
         var drop = false;
@@ -889,33 +969,124 @@ fn shortQueryTerms(query: []const u8) ![][]const u8 {
     }
     return out.items;
 }
-const Sent = struct { score: f32, text: []const u8, doc: usize, hits: usize = 0, pat: bool = false };
-// First occurrence of needle at a word boundary (start must not be preceded
-// by an alphanumeric): "wrote" must not hit inside "rewrote".
+const Sent = struct { score: f32, text: []const u8, doc: usize, hits: usize = 0, pat: bool = false, tail: bool = false, spat: bool = false, won: bool = false };
 fn termHit(hay: []const u8, needle: []const u8) ?usize {
-    var pos: usize = 0;
+    return termHitFrom(hay, needle, 0);
+}
+fn termHitFrom(hay: []const u8, needle: []const u8, start_pos: usize) ?usize {
+    var pos: usize = start_pos;
     while (indexOfCi(hay, needle, pos)) |m| {
-        const end_ok = m + needle.len >= hay.len or !isAlnum(hay[m + needle.len]);
+        const end_ok = m + needle.len >= hay.len or !isAlnum(hay[m + needle.len]) or (hay[m + needle.len] >= 'A' and hay[m + needle.len] <= 'Z');
         if ((m == 0 or !isAlnum(hay[m - 1])) and end_ok) return m;
         pos = m + 1;
     }
     return null;
 }
-fn queryNeedsDigit(query: []const u8) bool {
-    // How-much/how-tall/when/price questions need a sentence carrying a number;
-    // a term-dense sentence without one displaced the numeric answer in live tests.
-    for ([_][]const u8{ "how much", "how tall", "how high", "how many", "how old", "how far", "how long", "how heavy", "how fast", "how big", "price", "cost", "what year", "release date", "population" }) |p| {
-        if (containsCi(query, p)) return true;
+const ordinal_words = [_][]const u8{ "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth" };
+fn isOrdinalWord(w: []const u8) bool {
+    return inList(&ordinal_words, w);
+}
+fn isNumericOrdinalToken(w: []const u8) bool {
+    if (w.len <= 2 or !endsWithOrdSuffix(w)) return false;
+    for (w[0 .. w.len - 2]) |ch| {
+        if (ch < '0' or ch > '9') return false;
     }
-    // Bare "when" anywhere ("...starting when I run...") is not a
-    // when-question; only a leading When asks for a date.
+    return true;
+}
+fn isSuperlativeWord(w: []const u8) bool {
+    if (w.len >= 6 and eqlCi(w[w.len - 3 ..], "est")) return true;
+    return inList(&[_][]const u8{ "best", "worst", "most", "least" }, w);
+}
+fn isNumberWord(w: []const u8) bool {
+    return inList(&[_][]const u8{ "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "hundred", "thousand", "million", "billion" }, w);
+}
+fn nearWord(a: []const u8, b: []const u8) bool {
+    if (a.len < 4 or b.len < 4) return false;
+    if (a.len > b.len + 1 or b.len > a.len + 1) return false;
+    if (a.len == b.len) {
+        var diffs: usize = 0;
+        var first_diff: usize = 0;
+        var second_diff: usize = 0;
+        for (a, b, 0..) |ca, cb, i| {
+            if (lower(ca) != lower(cb)) {
+                if (diffs == 0) first_diff = i;
+                if (diffs == 1) second_diff = i;
+                diffs += 1;
+                if (diffs > 2) return false;
+            }
+        }
+        if (diffs <= 1) return true;
+        return second_diff == first_diff + 1 and lower(a[first_diff]) == lower(b[second_diff]) and lower(a[second_diff]) == lower(b[first_diff]);
+    }
+    const short = if (a.len < b.len) a else b;
+    const long = if (a.len < b.len) b else a;
+    var si: usize = 0;
+    var li: usize = 0;
+    var skipped = false;
+    while (si < short.len and li < long.len) {
+        if (lower(short[si]) == lower(long[li])) {
+            si += 1;
+            li += 1;
+        } else {
+            if (skipped) return false;
+            skipped = true;
+            li += 1;
+        }
+    }
+    return true;
+}
+fn fuzzyTermHit(hay: []const u8, needle: []const u8) ?usize {
+    if (needle.len == 0) return null;
+    var i: usize = 0;
+    while (nextTok(hay, &i)) |tk| {
+        const s = tk.start;
+        const tok = tk.tok;
+        if (lower(tok[0]) == lower(needle[0]) and nearWord(tok, needle)) return s;
+        if (needle.len >= 7) {
+            if (tok.len == needle.len and eqlCi(tok[1..], needle[1..])) return s;
+            if (tok.len == needle.len + 1 and tok.len > 2 and lower(tok[1]) == 'h' and eqlCi(tok[2..], needle[1..])) return s;
+            if (needle.len == tok.len + 1 and needle.len > 2 and lower(needle[1]) == 'h' and eqlCi(tok[1..], needle[2..])) return s;
+        }
+    }
+    return null;
+}
+fn tokenIsOtherTerm(text: []const u8, pos: usize, terms: []const []const u8, ti: usize) bool {
+    var end = pos;
+    while (end < text.len and isAlnum(text[end])) end += 1;
+    const tok = text[pos..end];
+    for (terms, 0..) |t2, tj| {
+        if (tj != ti and eqlCi(tok, t2)) return true;
+    }
+    return false;
+}
+fn superlativeTermHit(hay: []const u8) ?usize {
+    var i: usize = 0;
+    while (nextTok(hay, &i)) |tk| {
+        if (isSuperlativeWord(tk.tok)) return tk.start;
+    }
+    return null;
+}
+fn queryNeedsDigit(query: []const u8) bool {
+    if (containsAnyCi(query, &.{ "how much", "how tall", "how high", "how many", "how old", "how far", "how long", "how heavy", "how fast", "how big", "price", "cost", "what year", "release date", "population" })) return true;
+    if (containsCi(query, "convert")) {
+        for (query) |ch| {
+            if (ch >= '0' and ch <= '9') return true;
+        }
+    }
     const t = trim(query);
     var wi: usize = 0;
     while (wi < t.len and t[wi] != ' ' and t[wi] != '\t') wi += 1;
     if (eqlCi(t[0..wi], "when")) return true;
     return false;
 }
-fn maxYearIn(text: []const u8) u32 {
+fn isAbbrevDot(text: []const u8, dot: usize) bool {
+    var s = dot;
+    while (s > 0 and isAlnum(text[s - 1])) s -= 1;
+    const w = text[s..dot];
+    if (w.len == 0 or w.len == 1) return w.len == 1 and (s == 0 or text[s - 1] == '.');
+    return inList(&.{ "rs", "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "vs", "etc", "approx", "dept", "fig", "al", "st", "ave" }, w);
+}
+fn yearExtreme(text: []const u8, want_max: bool) u32 {
     var best: u32 = 0;
     var i: usize = 0;
     while (i + 4 <= text.len) {
@@ -925,72 +1096,103 @@ fn maxYearIn(text: []const u8) u32 {
             while (j < text.len and text[j] >= '0' and text[j] <= '9') j += 1;
             if (j - i == 4) {
                 const y = std.fmt.parseInt(u32, text[i..j], 10) catch 0;
-                if (y >= 1900 and y <= 2099 and y > best) best = y;
+                if (y >= 1900 and y <= 2099 and (best == 0 or (want_max and y > best) or (!want_max and y < best))) best = y;
             }
             i = j;
         } else i += 1;
     }
     return best;
+}
+fn maxYearIn(text: []const u8) u32 {
+    return yearExtreme(text, true);
 }
 fn minYearIn(text: []const u8) u32 {
-    var best: u32 = 0;
-    var i: usize = 0;
-    while (i + 4 <= text.len) {
-        const c = text[i];
-        if (c >= '0' and c <= '9') {
-            var j = i;
-            while (j < text.len and text[j] >= '0' and text[j] <= '9') j += 1;
-            if (j - i == 4) {
-                const y = std.fmt.parseInt(u32, text[i..j], 10) catch 0;
-                if (y >= 1900 and y <= 2099 and (best == 0 or y < best)) best = y;
-            }
-            i = j;
-        } else i += 1;
-    }
-    return best;
+    return yearExtreme(text, false);
 }
-fn bestSentences(text: []const u8, terms: []const []const u8, doc_bonus: f32, min_hits_req: usize, is_snip: bool, why_how: bool, need_digit: bool, recent_year: u32, current_val: bool) ?Sent {
+fn isOrdinalSuffix(s: []const u8) bool {
+    if (s.len != 2) return false;
+    const a = lower(s[0]);
+    const b = lower(s[1]);
+    return (a == 's' and b == 't') or (a == 'n' and b == 'd') or (a == 'r' and b == 'd') or (a == 't' and b == 'h');
+}
+fn endsWithOrdSuffix(t: []const u8) bool {
+    if (t.len < 3) return false;
+    return isOrdinalSuffix(t[t.len - 2 ..]);
+}
+fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32, min_hits_req: usize, is_snip: bool, why_how: bool, need_digit: bool, recent_year: u32, current_val: bool, date_ask: bool, max_ver: [3]u32) ?Sent {
+    var text = text_in;
+    if (is_snip) {
+        const t = trim(text);
+        if (t.len > 0 and t[t.len - 1] != '.' and t[t.len - 1] != '!' and t[t.len - 1] != '?') {
+            text = std.mem.concat(g_alloc, u8, &.{ t, "." }) catch text_in;
+        }
+    }
     var best: ?Sent = null;
     var start: usize = 0;
     var sidx: usize = 0;
     var i: usize = 0;
     while (i < text.len) {
         const c = text[i];
-        // Newline ends a block: discard the unterminated fragment instead of merging it into the next sentence.
         if (c == '\n') {
-            start = i + 1;
+            var merge = false;
+            if (start < i and i - start <= 140) {
+                var has_punct = false;
+                var fi = start;
+                while (fi < i) : (fi += 1) {
+                    const fc = text[fi];
+                    if ((fc == '.' or fc == '!' or fc == '?') and (fi + 1 >= i or text[fi + 1] == ' ' or text[fi + 1] == '\n')) has_punct = true;
+                }
+                if (!has_punct) {
+                    const frag = text[start..i];
+                    if (std.mem.indexOfScalar(u8, frag, '\n') == null and (std.mem.indexOfScalar(u8, frag, '(') != null or std.mem.indexOf(u8, frag, "::") != null)) {
+                        for (terms) |t| {
+                            if (termHit(frag, t) != null) merge = true;
+                        }
+                    }
+                }
+            }
+            if (!merge) start = i + 1;
             i += 1;
             continue;
         }
-        if ((c == '.' or c == '!' or c == '?') and (i + 1 >= text.len or text[i + 1] == ' ' or text[i + 1] == '\n')) {
+        if ((c == '.' or c == '!' or c == '?') and (i + 1 >= text.len or text[i + 1] == ' ' or text[i + 1] == '\n') and !(c == '.' and isAbbrevDot(text, i))) {
             const cand = trim(text[start .. i + 1]);
-            // Score on the full span (headings carry terms); display the tail line only if it matches itself.
             var disp = cand;
             if (std.mem.lastIndexOfScalar(u8, cand, '\n')) |nl| {
                 const tail = trim(cand[nl + 1 ..]);
                 if (tail.len >= 35) disp = tail;
             }
+            var tail_weak = false;
             if (disp.len < cand.len) {
-                var tail_hit = false;
+                var tail_hits: usize = 0;
                 for (terms) |t| {
-                    if (containsCi(disp, t) or (t.len >= 6 and containsCi(disp, t[0..6]))) tail_hit = true;
+                    if (containsCi(disp, t) or (t.len >= 6 and containsCi(disp, t[0..6]))) tail_hits += 1;
                 }
-                if (!tail_hit) disp = cand;
+                if (tail_hits == 0) {
+                    disp = cand;
+                } else if (tail_hits < 2 and terms.len >= 2) {
+                    tail_weak = true;
+                } else if (terms.len >= 2) {
+                    const lt = terms[terms.len - 1];
+                    const lt_digit = allDigits(lt);
+                    const lt_intent = inList(&.{ "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had", "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost", "work", "works" }, lt);
+                    if (!lt_digit and !lt_intent and termHit(disp, lt) == null and !(lt.len >= 6 and containsCi(disp, lt[0..6])) and fuzzyTermHit(disp, lt) == null) tail_weak = true;
+                }
             }
             const len = i + 1 - start;
             if (len >= 35 and len <= 420) {
                 var score: f32 = doc_bonus;
                 var hits: usize = 0;
+                var term_hit_flags: [16]bool = @splat(false);
                 var first_hit: usize = std.math.maxInt(usize);
                 var last_hit: usize = 0;
                 var last_term_ok = false;
                 var counted_pos: [16]usize = undefined;
                 var counted_n: usize = 0;
+                var hit_pos: [16]usize = @splat(std.math.maxInt(usize));
                 for (terms, 0..) |t, ti| {
-                    // Stem suffix must look like an inflection: a bare 6-char prefix would match "origin" inside "originally".
                     var hp = termHit(cand, t);
                     if (hp == null and t.len >= 3) {
-                        // termHit demands a word end, so scan raw and validate the suffix after the prefix.
                         for ([_]usize{ t.len, @min(6, t.len), if (t.len > 5) @as(usize, 5) else t.len, if (t.len > 6) @as(usize, 4) else t.len }) |plen| {
                             if (hp != null) break;
                             if (plen == 0) continue;
@@ -1003,10 +1205,8 @@ fn bestSentences(text: []const u8, terms: []const []const u8, doc_bonus: f32, mi
                                 var wend = p + plen;
                                 while (wend < cand.len and isAlnum(cand[wend])) wend += 1;
                                 const suffix = cand[p + plen .. wend];
-                                var ok = false;
-                                for ([_][]const u8{ "", "s", "es", "d", "ed", "ing", "ion", "ions", "ate", "ated", "ates", "ating", "er", "ers", "est", "ly", "ness", "ment", "ments", "ity", "y", "ies" }) |suf| {
-                                    if (eqlCi(suffix, suf)) ok = true;
-                                }
+                                var ok = inList(&.{ "", "s", "es", "d", "ed", "ing", "ion", "ions", "ate", "ated", "ates", "ating", "er", "ers", "est", "ly", "ness", "ment", "ments", "ity", "y", "ies", "or", "ors" }, suffix);
+                                if (ok and tokenIsOtherTerm(cand, p, terms, ti)) ok = false;
                                 if (ok) {
                                     hp = p;
                                     break;
@@ -1016,69 +1216,154 @@ fn bestSentences(text: []const u8, terms: []const []const u8, doc_bonus: f32, mi
                         }
                     }
                     if (hp == null) {
-                        // shortcut: tiny synonym set; extend only with live-test evidence.
-                        for ([_][2][]const u8{ .{ "tallest", "highest" }, .{ "largest", "biggest" }, .{ "price", "cost" }, .{ "fastest", "quickest" }, .{ "written", "wrote" }, .{ "forgotten", "forgot" }, .{ "yazidis", "yezidis" }, .{ "won", "defeated" }, .{ "won", "beat" }, .{ "released", "launched" } }) |pair| {
-                            if (eqlCi(t, pair[0])) hp = termHit(cand, pair[1]);
-                            if (eqlCi(t, pair[1])) hp = termHit(cand, pair[0]);
-                            if (hp != null) break;
+                        if (isSuperlativeWord(t)) hp = superlativeTermHit(cand);
+                        if (hp == null) hp = fuzzyTermHit(cand, t);
+                        if (hp) |p| {
+                            if (tokenIsOtherTerm(cand, p, terms, ti)) hp = null;
+                        }
+                        if (hp == null and t.len >= 7) {
+                            for ([_][]const u8{ "ations", "ation", "ating", "ated", "ates", "ings", "ing", "edly", "ed", "ions", "ion", "ness", "ment", "ate", "ies", "es", "ly", "s" }) |suf| {
+                                if (t.len > suf.len + 4 and eqlCi(t[t.len - suf.len ..], suf)) {
+                                    hp = fuzzyTermHit(cand, t[0 .. t.len - suf.len]);
+                                    break;
+                                }
+                            }
+                            if (hp) |p| {
+                                if (tokenIsOtherTerm(cand, p, terms, ti)) hp = null;
+                            }
                         }
                     }
+                    if (hp) |p0| {
+                        var cur: ?usize = p0;
+                        while (cur) |curp| {
+                            if (!tokenIsOtherTerm(cand, curp, terms, ti)) break;
+                            cur = termHitFrom(cand, t, curp + 1);
+                        }
+                        hp = cur;
+                    }
                     if (hp) |p| {
+                        var pp = p;
                         var dup_pos = false;
                         for (counted_pos[0..counted_n]) |cp| {
                             if (cp == p) dup_pos = true;
                         }
+                        if (dup_pos) {
+                            if (termHitFrom(cand, t, p + 1)) |alt| {
+                                var alt_dup = false;
+                                for (counted_pos[0..counted_n]) |cp| {
+                                    if (cp == alt) alt_dup = true;
+                                }
+                                if (!alt_dup) {
+                                    pp = alt;
+                                    dup_pos = false;
+                                }
+                            }
+                        }
+                        if (ti < term_hit_flags.len) {
+                            term_hit_flags[ti] = true;
+                            hit_pos[ti] = pp;
+                        }
                         if (!dup_pos) {
                             if (counted_n < counted_pos.len) {
-                                counted_pos[counted_n] = p;
+                                counted_pos[counted_n] = pp;
                                 counted_n += 1;
                             }
                             score += 2.0;
                             hits += 1;
                         }
                         if (ti + 1 == terms.len) last_term_ok = true;
-                        if (p < first_hit) first_hit = p;
-                        if (p > last_hit) last_hit = p;
+                        if (pp < first_hit) first_hit = pp;
+                        if (pp > last_hit) last_hit = pp;
                     }
                 }
                 if (hits >= 2 and last_hit - first_hit < 120) score += 2.0;
-                // No verb whitelist: it rejected good sentences. The gates below carry fragment rejection.
-                var boilerplate = false;
-                for ([_][]const u8{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "common question travelers ask", "most common question", "annoying when", "never any fun", "luckily", "thankfully", "wikimedia commons has media", "has media related to" }) |bp| {
-                    if (containsCi(disp, bp)) boilerplate = true;
+                var phrase_found = false;
+                if (terms.len >= 2) {
+                    for (0..terms.len - 1) |pi| {
+                        if (pi + 1 >= hit_pos.len) break;
+                        const p0 = hit_pos[pi];
+                        const p1 = hit_pos[pi + 1];
+                        if (p0 == std.math.maxInt(usize) or p1 == std.math.maxInt(usize)) continue;
+                        if (p1 > p0 and p1 - p0 <= terms[pi].len + 2) {
+                            score += 1.5;
+                            phrase_found = true;
+                            break;
+                        }
+                    }
                 }
-                // Code spans and headings can be term-dense without being prose answers.
-                for ([_][]const u8{ "//", "->", "{", "}" }) |bp| {
-                    if (std.mem.indexOf(u8, cand, bp) != null) boilerplate = true;
+                var boilerplate = tail_weak;
+                if (containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of" })) boilerplate = true;
+                if (!boilerplate and why_how) {
+                    if (indexOfCi(cand, " because ", 0)) |bp2| {
+                        const pre = cand[0..bp2];
+                        if (containsCi(pre, "n't") or containsCi(pre, "n’t") or containsCi(pre, " not ") or containsCi(pre, " never ")) boilerplate = true;
+                    }
                 }
+                if (!boilerplate) {
+                    var qcolor: []const u8 = "";
+                    for (terms) |t| {
+                        if (inList(&.{ "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "black", "white", "gray", "grey" }, t)) qcolor = t;
+                    }
+                    if (qcolor.len > 0) {
+                        var seen: usize = 0;
+                        var ci3: usize = 0;
+                        while (seen < 8) {
+                            const tk = nextTok(cand, &ci3) orelse break;
+                            seen += 1;
+                            if (inList(&.{ "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "black", "white", "gray", "grey" }, tk.tok) and !eqlCi(tk.tok, qcolor)) boilerplate = true;
+                        }
+                    }
+                }
+                if (!boilerplate and containsCi(cand, "(19") or (!boilerplate and containsCi(cand, "(20"))) {
+                    var drun: usize = 0;
+                    var has_long_digit_run = false;
+                    for (cand) |ch| {
+                        if (ch >= '0' and ch <= '9') {
+                            drun += 1;
+                            if (drun >= 9) has_long_digit_run = true;
+                        } else drun = 0;
+                    }
+                    if (has_long_digit_run) boilerplate = true;
+                }
+                if (!boilerplate and (containsCi(disp, "derivation of the word") or containsCi(disp, "etymology of the word") or containsCi(disp, "etymology of the name"))) {
+                    const etym_asked = anyInList(terms, &.{ "etymology", "derivation", "etymological" });
+                    if (!etym_asked) boilerplate = true;
+                }
+                if (!boilerplate) {
+                    var origin_ask = false;
+                    for (terms) |t| {
+                        if (startsWithCi(t, "origin")) origin_ask = true;
+                    }
+                    if (origin_ask) {
+                        if (containsAnyCi(disp, &.{ "matter of dispute", "matter of debate", "exact origin", "origin is disputed", "origin is unknown", "origin remains", "remains disputed" })) boilerplate = true;
+                    }
+                }
+                if (!boilerplate and terms.len >= 2) {
+                    for ([_][]const u8{ "flight back", "way back", "way home", "return flight", "trip back", "journey back", "heading back", "on the way back" }) |rp| {
+                        if (!containsCi(disp, rp)) continue;
+                        const pa = termHit(disp, terms[terms.len - 2]);
+                        const pb = termHit(disp, terms[terms.len - 1]);
+                        if (!(pa != null and pb != null and pa.? < pb.?)) boilerplate = true;
+                    }
+                }
+                const cand_digit_early = anyDigit(cand);
+                if (containsAny(cand, &.{ "//", "->", "{", "}" })) boilerplate = true;
+                if (!cand_digit_early and std.mem.indexOf(u8, cand, " = ") != null) boilerplate = true;
+                if (!boilerplate and need_digit and containsCi(disp, "need to know")) boilerplate = true;
                 {
                     var toks: usize = 0;
                     var caps: usize = 0;
+                    var has_aux = false;
                     var ti2: usize = 0;
-                    while (ti2 < cand.len) {
-                        while (ti2 < cand.len and !isAlnum(cand[ti2])) ti2 += 1;
-                        const ts2 = ti2;
-                        while (ti2 < cand.len and isAlnum(cand[ti2])) ti2 += 1;
-                        if (ti2 - ts2 >= 3 and std.ascii.isAlphabetic(cand[ts2])) {
+                    while (nextTok(cand, &ti2)) |tk| {
+                        if (inList(&.{ "is", "are", "was", "were", "has", "have", "had", "be", "been", "am", "can", "will", "would", "stands", "means" }, tk.tok)) has_aux = true;
+                        if (tk.tok.len >= 3 and std.ascii.isAlphabetic(tk.tok[0])) {
                             toks += 1;
-                            if (cand[ts2] >= 'A' and cand[ts2] <= 'Z') caps += 1;
+                            if (tk.tok[0] >= 'A' and tk.tok[0] <= 'Z') caps += 1;
                         }
                     }
                     if (toks >= 4 and caps * 2 >= toks) {
-                        // ...unless a finite auxiliary shows a real sentence with a heading merged in.
-                        var has_aux = false;
-                        var ti3: usize = 0;
-                        while (ti3 < cand.len) {
-                            while (ti3 < cand.len and !isAlnum(cand[ti3])) ti3 += 1;
-                            const ts3 = ti3;
-                            while (ti3 < cand.len and isAlnum(cand[ti3])) ti3 += 1;
-                            const w = cand[ts3..ti3];
-                            for ([_][]const u8{ "is", "are", "was", "were", "has", "have", "had", "be", "been", "am", "can", "will", "would" }) |aux| {
-                                if (eqlCi(w, aux)) has_aux = true;
-                            }
-                        }
                         if (!has_aux) {
-                            // A numeric answer in title case is prose, not a heading.
                             var has_num = false;
                             var ni: usize = 0;
                             while (ni + 1 < cand.len) : (ni += 1) {
@@ -1088,99 +1373,162 @@ fn bestSentences(text: []const u8, terms: []const []const u8, doc_bonus: f32, mi
                         }
                     }
                 }
-                for ([_][]const u8{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Shows " }) |ms| {
-                    if (startsWithCi(disp, ms)) boilerplate = true;
+                var restate = false;
+                {
+                    var ttoks: usize = 0;
+                    var tmatched: usize = 0;
+                    var first_tok: []const u8 = "";
+                    var ti6: usize = 0;
+                    while (nextTok(disp, &ti6)) |tk| {
+                        const tok = tk.tok;
+                        if (tok.len < 3) continue;
+                        if (first_tok.len == 0) first_tok = tok;
+                        ttoks += 1;
+                        for (terms) |t| {
+                            var m = eqlCi(tok, t) or nearWord(tok, t);
+                            if (!m and tok.len >= 5 and t.len >= 5 and startsWithCi(tok, t[0..5])) m = true;
+                            if (m) {
+                                tmatched += 1;
+                                break;
+                            }
+                        }
+                    }
+                    if (ttoks >= 6 and tmatched * 100 >= ttoks * 50 and terms.len > 0 and first_tok.len > 0) {
+                        const t0 = terms[0];
+                        if (eqlCi(first_tok, t0) or nearWord(first_tok, t0) or (first_tok.len >= 5 and t0.len >= 5 and startsWithCi(first_tok, t0[0..5]))) restate = true;
+                    }
+                }
+                if (startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz" })) boilerplate = true;
+                if (!boilerplate) {
+                    if (std.mem.indexOf(u8, disp, ": ")) |colon| {
+                        if (colon <= 45) {
+                            const hasAux = struct {
+                                fn f(seg: []const u8) bool {
+                                    var si: usize = 0;
+                                    while (nextTok(seg, &si)) |tk| {
+                                        if (inList(&.{ "is", "are", "was", "were", "has", "have", "had", "be", "been", "am", "can", "will", "would", "stands", "means" }, tk.tok)) return true;
+                                    }
+                                    return false;
+                                }
+                            }.f;
+                            const after = trim(disp[colon + 2 ..]);
+                            const title_lead = startsWithCi(after, "a ") or startsWithCi(after, "an ") or startsWithCi(after, "the ") or startsWithCi(after, "this ") or startsWithCi(after, "its ") or containsCi(disp[0..colon], " vs ") or containsCi(disp[0..colon], " versus ");
+                            if (!hasAux(disp[0..colon]) and !hasAux(after) and title_lead) boilerplate = true;
+                        }
+                    }
                 }
                 {
                     var di2: usize = 0;
-                    while (di2 < disp.len and !isAlnum(disp[di2])) di2 += 1;
-                    if (di2 < disp.len and disp[di2] >= 'a' and disp[di2] <= 'z') {
-                        // ...unless the token is camelCase (useState, iPhone).
-                        var has_upper = false;
-                        var ti5 = di2;
-                        while (ti5 < disp.len and isAlnum(disp[ti5])) : (ti5 += 1) {
-                            if (disp[ti5] >= 'A' and disp[ti5] <= 'Z') has_upper = true;
+                    if (nextTok(disp, &di2)) |ftk| {
+                        if (ftk.tok[0] >= 'a' and ftk.tok[0] <= 'z' and std.mem.indexOfScalar(u8, cand, '\n') == null) {
+                            var has_upper = false;
+                            for (ftk.tok) |ch| {
+                                if (ch >= 'A' and ch <= 'Z') has_upper = true;
+                            }
+                            if (!has_upper) boilerplate = true;
                         }
-                        if (!has_upper) boilerplate = true;
                     }
                     if (disp.len > 0 and disp[0] == '"') boilerplate = true;
                 }
                 const is_question = std.mem.indexOfScalar(u8, cand, '?') != null;
-                var pat_found = false;
-                const pats = [_][]const u8{ " is a ", " is an ", " is the ", " refers to", " defined as", " known as", " originated", " founded", " written by" };
-                for (pats) |p| {
-                    if (containsCi(cand, p)) pat_found = true;
-                }
+                const pat_found = containsAnyCi(cand, &.{ " is a ", " is an ", " is the ", " been the ", " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for" });
+                var strong_pat_found = false;
+                if (containsAnyCi(cand, &.{ " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for" })) strong_pat_found = true;
                 var causal_found = false;
-                for ([_][]const u8{ " occurs when", " because ", " due to ", " caused by", " install", " missing", " leads to" }) |cm| {
-                    if (containsCi(cand, cm)) causal_found = true;
-                }
-                // Runner-up phrasing must never answer a superlative query.
+                if (containsAnyCi(cand, &.{ " occurs when", " because ", " due to ", " caused by", " install", " missing", " leads to" })) causal_found = true;
                 var sup_neg = false;
                 {
-                    const sups = [_][]const u8{ "tallest", "highest", "largest", "biggest", "fastest", "longest", "deepest", "oldest", "richest", "strongest" };
                     var has_sup = false;
                     for (terms) |t| {
-                        for (sups) |w| {
-                            if (eqlCi(t, w)) has_sup = true;
-                        }
+                        if (isSuperlativeWord(t)) has_sup = true;
                     }
                     if (has_sup) {
-                        for (sups) |w| {
-                            var buf1: [32]u8 = undefined;
-                            var buf2: [32]u8 = undefined;
-                            const p1 = std.fmt.bufPrint(&buf1, "second-{s}", .{w}) catch continue;
-                            const p2 = std.fmt.bufPrint(&buf2, "second {s}", .{w}) catch continue;
-                            if (containsCi(cand, p1) or containsCi(cand, p2)) sup_neg = true;
+                        var query_has_ordinal = false;
+                        for (terms) |t| {
+                            if (isOrdinalWord(t)) query_has_ordinal = true;
+                            if (t.len > 2 and allDigits(t[0 .. t.len - 2]) and endsWithOrdSuffix(t)) query_has_ordinal = true;
+                        }
+                        if (!query_has_ordinal) {
+                            {
+                                var fi: usize = 0;
+                                const ftok = nextTok(disp, &fi);
+                                const has_version_term = anyInList(terms, &.{"version"});
+                                if (!has_version_term and ftok != null and isSuperlativeWord(ftok.?.tok) and !pat_found and !containsCi(disp, " is ") and !containsCi(disp, " are ") and !containsCi(disp, " was ") and !containsCi(disp, " were ")) sup_neg = true;
+                            }
+                            var oi: usize = 0;
+                            var prev_ordinal = false;
+                            while (nextTok(cand, &oi)) |tk| {
+                                const w = tk.tok;
+                                if (prev_ordinal and isSuperlativeWord(w)) sup_neg = true;
+                                prev_ordinal = isOrdinalWord(w) or isNumericOrdinalToken(w);
+                            }
+                            const query_has_base = anyInList(terms, &.{ "base", "measured" });
+                            if (!query_has_base) {
+                                if (containsAnyCi(cand, &.{ "base to peak", "from base", "ocean floor", "sea floor", "seafloor", "submarine base", "measured from", "measured this way", "when measured" })) sup_neg = true;
+                            }
+                            for ([_][2][]const u8{ .{ "in the sea", "sea" }, .{ "in the ocean", "ocean" }, .{ "on land", "land" }, .{ "in the air", "air" } }) |qp| {
+                                const q_has = inList(terms, qp[1]);
+                                if (!q_has and containsCi(cand, qp[0])) sup_neg = true;
+                            }
+                            if (recent_year > 0 and (containsCi(cand, "was the") or containsCi(cand, "was once the") or containsCi(cand, "were the"))) {
+                                if (indexOfCi(cand, "until ", 0)) |up| {
+                                    var uy: u32 = 0;
+                                    var uj = up + 6;
+                                    while (uj < cand.len and uj < up + 10 and cand[uj] >= '0' and cand[uj] <= '9') : (uj += 1) {
+                                        uy = uy * 10 + (cand[uj] - '0');
+                                    }
+                                    if (uj == up + 10 and uy > 0 and uy < recent_year) sup_neg = true;
+                                }
+                            }
                         }
                     }
                 }
-                // Caveats naming a different measure are not the above-sea-level answer.
-                if (!sup_neg) {
-                    var has_sup2 = false;
-                    for (terms) |t| {
-                        for ([_][]const u8{ "tallest", "highest", "largest", "biggest", "fastest", "longest", "deepest", "oldest" }) |w| {
-                            if (eqlCi(t, w)) has_sup2 = true;
-                        }
-                    }
-                    if (has_sup2) {
-                        for ([_][]const u8{ "ocean floor", "measured from its base", "from its base", "base to peak", "sea floor" }) |p| {
-                            if (containsCi(cand, p)) sup_neg = true;
-                        }
-                    }
-                }
-                // Reaching a final is not winning it.
                 var reach_neg = false;
+                var won_ok = false;
                 {
                     var want_won_final = false;
-                    var has_won = false;
-                    var has_final = false;
-                    for (terms) |t| {
-                        if (eqlCi(t, "won") or eqlCi(t, "win") or eqlCi(t, "wins")) has_won = true;
-                        if (eqlCi(t, "final")) has_final = true;
-                    }
+                    const has_won = anyInList(terms, &.{ "won", "win", "wins" });
+                    const has_final = inList(terms, "final");
                     want_won_final = has_won and has_final;
                     if (want_won_final and containsCi(cand, "to reach") and containsCi(cand, "final")) reach_neg = true;
-                    var has_recent = false;
-                    for (terms) |t| {
-                        if (eqlCi(t, "recent") or eqlCi(t, "latest") or eqlCi(t, "current")) has_recent = true;
-                    }
-                    if (want_won_final and has_recent and (containsCi(cand, "had won") or containsCi(cand, "once before") or containsCi(cand, "previous"))) reach_neg = true;
-                    // A stale page can claim "most recent" for an old edition; its year betrays it.
-                    if (want_won_final and has_recent and recent_year > 0) {
+                    const has_recent = anyInList(terms, &.{ "recent", "latest", "current", "last" });
+                    if (has_won and has_recent and (containsCi(cand, "had won") or containsCi(cand, "once before") or containsCi(cand, "previous"))) reach_neg = true;
+                    if (has_won and has_recent and recent_year > 0) {
                         const cy = maxYearIn(cand);
-                        if (cy > 0 and cy < recent_year) reach_neg = true;
+                        if (cy == 0 or cy < recent_year) reach_neg = true;
                     }
-                    // Trivia from the final page hits the terms without naming a winner.
-                    if (want_won_final) {
+                    if (has_won) {
                         var has_win_token = false;
-                        for ([_][]const u8{ " won ", " won.", " win ", " win.", " wins ", "'s win", " beat ", " beaten ", " defeated ", " defeating", " beating", "winning", "victory", "winner" }) |w| {
-                            if (containsCi(cand, w)) has_win_token = true;
+                        if (containsAnyCi(cand, &.{ " won ", " won.", " win ", " win.", " wins ", "'s win", " beat ", " beaten ", " defeated ", " defeating", " beating", "winning", "victory", "winner", " crowned ", " awarded", " went to ", " prevailed", " triumphed", " claimed " })) has_win_token = true;
+                        if (!has_win_token) {
+                            reach_neg = true;
+                        } else {
+                            var year_ok = true;
+                            for (terms) |t| {
+                                if (t.len == 4 and (std.mem.startsWith(u8, t, "19") or std.mem.startsWith(u8, t, "20"))) {
+                                    const all_digit = allDigits(t);
+                                    if (!all_digit) continue;
+                                    var ci4: usize = 0;
+                                    while (ci4 + 4 <= cand.len) {
+                                        const ch = cand[ci4];
+                                        if (ch >= '0' and ch <= '9') {
+                                            var j4 = ci4;
+                                            while (j4 < cand.len and cand[j4] >= '0' and cand[j4] <= '9') j4 += 1;
+                                            if (j4 - ci4 == 4 and (std.mem.startsWith(u8, cand[ci4..j4], "19") or std.mem.startsWith(u8, cand[ci4..j4], "20")) and !eqlCi(cand[ci4..j4], t)) year_ok = false;
+                                            ci4 = j4;
+                                        } else ci4 += 1;
+                                    }
+                                }
+                            }
+                            if (year_ok) won_ok = true;
                         }
-                        if (!has_win_token) reach_neg = true;
                     }
                 }
-                // Current-value asks: old-year or multi-decade sentences are history, not the current value.
+                var invented_neg = false;
+                {
+                    const want_invented = anyInList(terms, &.{ "invented", "invent", "invention", "inventor" });
+                    if (want_invented and (containsCi(cand, "improved ") or containsCi(cand, "improvement"))) invented_neg = true;
+                }
                 var stale_neg = false;
                 if (current_val) {
                     const cy_hi = maxYearIn(cand);
@@ -1190,84 +1538,236 @@ fn bestSentences(text: []const u8, terms: []const []const u8, doc_bonus: f32, mi
                 }
                 var diff_ok = true;
                 {
-                    var is_diff = false;
-                    for (terms) |t| {
-                        if (eqlCi(t, "difference") or eqlCi(t, "differences") or eqlCi(t, "compare") or eqlCi(t, "comparison") or eqlCi(t, "differ")) is_diff = true;
-                    }
+                    const is_diff = anyInList(terms, &.{ "difference", "differences", "compare", "comparison", "differ" });
                     if (is_diff) {
                         diff_ok = false;
-                        for ([_][]const u8{ "whereas", "while", "unlike", "however", "contrast", "on the other hand" }) |p| {
-                            if (containsCi(cand, p)) diff_ok = true;
+                        if (containsAnyCi(cand, &.{ "whereas", "while", "unlike", "however", "contrast", "on the other hand" })) diff_ok = true;
+                        var di3: usize = 0;
+                        while (nextTok(cand, &di3)) |tk| {
+                            const dw = tk.tok;
+                            if (inList(&.{ "differ", "differs", "differed", "different", "differing", "differently" }, dw)) diff_ok = true;
                         }
+                        if (hits >= 2 and pat_found) diff_ok = true;
+                        if (hits >= 2 and (containsCi(cand, "n't") or containsCi(cand, "n’t") or containsCi(cand, " does not ") or containsCi(cand, " is not ") or containsCi(cand, " are not "))) diff_ok = true;
                     }
                 }
-                // 1-of-2-term hits qualify only with a definitional or causal pattern.
-                // Last-term gate: missing the final salient term answers a broader question.
-                var cand_has_digit = false;
-                for (cand) |ch| {
-                    if (ch >= '0' and ch <= '9') cand_has_digit = true;
-                }
-                // The digit must be an answer value, not a query echo.
+                const cand_has_digit = anyDigit(cand);
                 var digit_ok = false;
+                var year_tok = false;
                 {
                     var ti4: usize = 0;
-                    while (ti4 < cand.len) {
-                        while (ti4 < cand.len and !isAlnum(cand[ti4])) ti4 += 1;
-                        const ts4 = ti4;
-                        while (ti4 < cand.len and isAlnum(cand[ti4])) ti4 += 1;
-                        const tok = cand[ts4..ti4];
-                        var tok_digit = false;
-                        for (tok) |ch| {
-                            if (ch >= '0' and ch <= '9') tok_digit = true;
+                    while (nextTok(cand, &ti4)) |tk| {
+                        const ts4 = tk.start;
+                        const tok = tk.tok;
+                        const tok_digit = anyDigit(tok);
+                        if (tok.len == 4) {
+                            const all_d = allDigits(tok);
+                            if (all_d) year_tok = true;
                         }
-                        if (!tok_digit or tok.len < 2) continue;
-                        var is_term = false;
-                        for (terms) |t| {
-                            if (eqlCi(t, tok)) is_term = true;
+                        if (!tok_digit and !isNumberWord(tok)) continue;
+                        if (tok.len == 4 and (std.mem.startsWith(u8, tok, "19") or std.mem.startsWith(u8, tok, "20"))) {
+                            const all_digit = allDigits(tok);
+                            if (all_digit) continue;
+                        }
+                        const is_term = inList(terms, tok);
+                        if (!is_term and (!tok_digit or tok.len == 1)) {
+                            const tokMatches = struct {
+                                fn f(w: []const u8, t: []const u8) bool {
+                                    if (eqlCi(w, t)) return true;
+                                    if (w.len == t.len + 1 and eqlCi(w[0..t.len], t) and (w[t.len] == 's' or w[t.len] == 'S')) return true;
+                                    if (t.len == w.len + 1 and eqlCi(t[0..w.len], w) and (t[w.len] == 's' or t[w.len] == 'S')) return true;
+                                    const m = @min(w.len, t.len);
+                                    var p: usize = 0;
+                                    while (p < m and lower(w[p]) == lower(t[p])) p += 1;
+                                    if (p >= 4 and p + 2 >= m) return true;
+                                    return false;
+                                }
+                            }.f;
+                            var pe = ts4;
+                            while (pe > 0 and !isAlnum(cand[pe - 1])) pe -= 1;
+                            var ps = pe;
+                            while (ps > 0 and isAlnum(cand[ps - 1])) ps -= 1;
+                            var ns = ti4;
+                            while (ns < cand.len and !isAlnum(cand[ns])) ns += 1;
+                            var ne = ns;
+                            while (ne < cand.len and isAlnum(cand[ne])) ne += 1;
+                            var adjacent = false;
+                            for (terms) |t| {
+                                if (tokMatches(cand[ps..pe], t) or tokMatches(cand[ns..ne], t)) adjacent = true;
+                            }
+                            if (!adjacent) continue;
                         }
                         if (!is_term) digit_ok = true;
                     }
                 }
-                // Long queries: the last term is often incidental; the hit floor guards quality.
-                if (terms.len >= 7 and hits >= min_hits_req) last_term_ok = true;
-                // Measurement words are intent, not topic: the answer gives a number, not the word "tall".
-                if (!last_term_ok and need_digit and cand_has_digit and terms.len > 0) {
-                    const lt = terms[terms.len - 1];
-                    for ([_][]const u8{ "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost" }) |mw| {
-                        if (eqlCi(lt, mw)) last_term_ok = true;
+                const want_date = date_ask or anyInList(terms, &.{ "date", "year" });
+                if (want_date) {
+                    digit_ok = year_tok;
+                    if (containsAnyCi(cand, &.{ "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december" })) digit_ok = true;
+                }
+                if (need_digit) {
+                    const want_len = anyInList(terms, &.{ "tall", "high", "deep", "wide", "far", "big", "large", "long", "fast" });
+                    const want_mass = inList(terms, "heavy");
+                    const want_time = anyInList(terms, &.{ "long", "old" });
+                    const want_money = anyInList(terms, &.{ "cost", "costs", "price", "prices" });
+                    if (want_len or want_mass or want_time or want_money) {
+                        var unit_ok = false;
+                        var prev_has_digit = false;
+                        var prev_tok: []const u8 = "";
+                        var prevprev_tok: []const u8 = "";
+                        var ui: usize = 0;
+                        while (nextTok(cand, &ui)) |tk| {
+                            const uw = tk.tok;
+                            var uw_is_unit = false;
+                            if (want_len and inList(&.{ "m", "metre", "metres", "meter", "meters", "ft", "foot", "feet", "yard", "yards", "inch", "inches", "cm", "mm", "km", "mile", "miles", "mph", "kph" }, uw)) uw_is_unit = true;
+                            if (want_mass and inList(&.{ "kg", "kilogram", "kilograms", "g", "gram", "grams", "mg", "lb", "lbs", "pound", "pounds", "ton", "tons", "tonne", "tonnes", "ounce", "ounces", "oz" }, uw)) uw_is_unit = true;
+                            if (want_time and inList(&.{ "year", "years", "month", "months", "day", "days", "hour", "hours", "minute", "minutes", "second", "seconds", "week", "weeks" }, uw)) uw_is_unit = true;
+                            if (want_money and inList(&.{ "usd", "dollars", "dollar", "euros", "euro", "pounds", "pound", "gbp", "eur", "cents", "cent" }, uw)) uw_is_unit = true;
+                            if (uw_is_unit and prev_has_digit and !eqlCi(prevprev_tok, "age") and !eqlCi(prevprev_tok, "ages") and !eqlCi(prevprev_tok, "aged")) unit_ok = true;
+                            prev_has_digit = isNumberWord(uw) or anyDigit(uw);
+                            prevprev_tok = prev_tok;
+                            prev_tok = uw;
+                        }
+                        if (want_money and !unit_ok) {
+                            var mi: usize = 0;
+                            while (mi + 1 < cand.len) : (mi += 1) {
+                                if (cand[mi] == '$' and cand[mi + 1] >= '0' and cand[mi + 1] <= '9') unit_ok = true;
+                            }
+                        }
+                        if (want_money and unit_ok) {
+                            var any_amt = false;
+                            var all_off = true;
+                            var mi2: usize = 0;
+                            while (mi2 < cand.len) {
+                                if (cand[mi2] == '$' and mi2 + 1 < cand.len and cand[mi2 + 1] >= '0' and cand[mi2 + 1] <= '9') {
+                                    any_amt = true;
+                                    var mj = mi2 + 1;
+                                    while (mj < cand.len and ((cand[mj] >= '0' and cand[mj] <= '9') or cand[mj] == ',' or cand[mj] == '.')) mj += 1;
+                                    while (mj < cand.len and cand[mj] == ' ') mj += 1;
+                                    if (!(mj + 2 < cand.len and eqlCi(cand[mj..][0..3], "off") and (mj + 3 >= cand.len or !isAlnum(cand[mj + 3])))) all_off = false;
+                                    mi2 = mj;
+                                } else mi2 += 1;
+                            }
+                            if (any_amt and all_off) unit_ok = false;
+                        }
+                        if (unit_ok) digit_ok = true else digit_ok = false;
+                        if (unit_ok and want_time) {
+                            const wants_last = anyInList(terms, &.{ "last", "duration", "lasts" });
+                            if (wants_last) {
+                                var dur_ctx = false;
+                                if (containsAnyCi(cand, &.{ "last", "duration", "wane", "efficacy", "effectiveness", "protection", "immune", "antibod", "persist", "decline", "fade", "expir" })) dur_ctx = true;
+                                if (!dur_ctx) digit_ok = false;
+                                if (containsCi(cand, "long covid") or containsCi(cand, "long-covid")) digit_ok = false;
+                            }
+                        }
                     }
                 }
-                if (hits > 0 and last_term_ok and diff_ok and !sup_neg and !reach_neg and !stale_neg and (!need_digit or digit_ok) and (hits >= min_hits_req or (terms.len == 2 and hits == 1 and pat_found) or (terms.len == 2 and hits == 1 and causal_found)) and !boilerplate and !is_question) {
+                if (need_digit) {
+                    for (terms, 0..) |t, ti| {
+                        if (t.len < 3) continue;
+                        const all_d = allDigits(t);
+                        if (all_d and (ti >= term_hit_flags.len or !term_hit_flags[ti])) digit_ok = false;
+                    }
+                }
+                var proper_ok = true;
+                for (terms, 0..) |t, ti| {
+                    if (terms.len > 4) continue;
+                    if (ti == 0 or t.len < 2 or t[0] < 'A' or t[0] > 'Z') continue;
+                    if (ti >= term_hit_flags.len or !term_hit_flags[ti]) proper_ok = false;
+                }
+                if (!last_term_ok and terms.len > 0) {
+                    const lt2 = terms[terms.len - 1];
+                    if (lt2.len == 4 and (std.mem.startsWith(u8, lt2, "19") or std.mem.startsWith(u8, lt2, "20"))) {
+                        const all_digit = allDigits(lt2);
+                        if (all_digit) last_term_ok = true;
+                    }
+                }
+                var version_ok = true;
+                {
+                    const want_version = inList(terms, "version");
+                    const want_number = anyInList(terms, &.{ "latest", "stable", "current", "newest", "recent" });
+                    if (want_version) {
+                        var dotted = false;
+                        var vi: usize = 0;
+                        while (vi + 2 < cand.len) : (vi += 1) {
+                            if (cand[vi] >= '0' and cand[vi] <= '9' and cand[vi + 1] == '.' and cand[vi + 2] >= '0' and cand[vi + 2] <= '9') dotted = true;
+                        }
+                        if (!dotted and (want_number or !containsCi(cand, "version"))) version_ok = false;
+                        if (want_number and dotted and (max_ver[0] != 0 or max_ver[1] != 0)) {
+                            const cv = versionParts(cand);
+                            const older = cv[0] == max_ver[0] and verOrd(cv, max_ver) == .lt;
+                            if (older) {
+                                version_ok = false;
+                            } else {
+                                last_term_ok = true;
+                                proper_ok = true;
+                            }
+                        }
+                        if (want_number) {
+                            if (containsAnyCi(cand, &.{ "is almost here", "almost here", "expected in the coming", "coming weeks", "coming soon", "will be released", "expected to be released", "not yet released", "upcoming release" })) version_ok = false;
+                        }
+                    }
+                }
+                if (terms.len >= 5 and hits >= min_hits_req) last_term_ok = true;
+                if (!last_term_ok and hits >= min_hits_req and terms.len > 0) {
+                    const lt3 = terms[terms.len - 1];
+                    if (inList(&.{ "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had" }, lt3)) last_term_ok = true;
+                }
+                if (!last_term_ok and strong_pat_found and hits >= min_hits_req and terms.len >= 2) last_term_ok = true;
+                if (!last_term_ok and terms.len == 2 and hits == 1 and pat_found and term_hit_flags[0] and !term_hit_flags[1]) {
+                    const lt4 = terms[1];
+                    if (inList(&.{ "work", "works", "meaning", "mean", "means", "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had", "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost" }, lt4)) last_term_ok = true;
+                }
+                if (!last_term_ok and phrase_found and pat_found and hits >= min_hits_req) last_term_ok = true;
+                if (!last_term_ok and need_digit and cand_has_digit and terms.len > 0) {
+                    const lt = terms[terms.len - 1];
+                    if (inList(&.{ "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost" }, lt)) last_term_ok = true;
+                }
+                if (!last_term_ok and why_how and causal_found and hits >= 1) last_term_ok = true;
+                var last2_ok = false;
+                if (terms.len >= 2 and hits >= 2) {
+                    const li = terms.len - 1;
+                    if (li < term_hit_flags.len and term_hit_flags[li] and term_hit_flags[li - 1]) last2_ok = true;
+                }
+                if (hits > 0 and last_term_ok and proper_ok and version_ok and diff_ok and !sup_neg and !reach_neg and !invented_neg and !stale_neg and (!need_digit or digit_ok) and (hits >= min_hits_req or (terms.len == 2 and hits == 1 and pat_found) or (terms.len == 2 and hits == 1 and causal_found) or (hits >= 1 and hits + 1 >= min_hits_req and min_hits_req <= 2 and strong_pat_found) or (why_how and causal_found and hits >= 1 and terms.len >= 2 and terms.len <= 6) or (won_ok and hits >= 2) or (last2_ok and hits + 1 >= min_hits_req)) and !boilerplate and !restate and !is_question) {
                     const has_digit = cand_has_digit;
-                    if (has_digit) score += 1.5;
+                    if (has_digit and need_digit) score += 1.5;
+                    if (date_ask and !year_tok) score -= 4.0;
+                    {
+                        const query_not = anyInList(terms, &.{"not"});
+                        if (query_not) {
+                            var cand_not = false;
+                            var ni2: usize = 0;
+                            while (nextTok(cand, &ni2)) |tk| {
+                                const nw = tk.tok;
+                                if (eqlCi(nw, "not") or eqlCi(nw, "no") or eqlCi(nw, "never")) cand_not = true;
+                                if (ni2 + 1 < cand.len and cand[ni2] == '\'' and (cand[ni2 + 1] == 't' or cand[ni2 + 1] == 'T')) cand_not = true;
+                            }
+                            if (!cand_not) score -= 6.0;
+                        }
+                    }
                     if (pat_found) score += 2.0;
+                    if (strong_pat_found and hits == 1) score += 2.0;
+                    if (won_ok and hits <= 2) score += 2.0;
                     {
                         var ti: usize = 0;
-                        while (ti < disp.len and !isAlnum(disp[ti])) ti += 1;
-                        const ts = ti;
-                        while (ti < disp.len and isAlnum(disp[ti])) ti += 1;
-                        const first_tok = disp[ts..ti];
-                        // First term only: any-term matching rewarded the inverted phrasing.
-                        if (terms.len > 0 and eqlCi(first_tok, terms[0])) score += 3.0;
+                        const first_tok = if (nextTok(disp, &ti)) |tk| tk.tok else "";
+                        if (terms.len > 0 and (eqlCi(first_tok, terms[0]) or fuzzyTermHit(first_tok, terms[0]) != null)) score += 3.0;
                     }
-                    // Causal bonus for why/how queries only, and only multi-term (it hijacked definitional ones).
-                    if (causal_found and why_how and terms.len >= 2) score += 5.0;
-                    for ([_][]const u8{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial" }) |ms| {
-                        if (startsWithCi(disp, ms)) score -= 3.0;
+                    if (causal_found and why_how and terms.len >= 2) {
+                        const has_many_much = anyInList(terms, &.{ "many", "much" });
+                        if (!has_many_much) score += 5.0;
                     }
-                    // Question-containing snippets are usually forum posts restating the problem.
+                    if (startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial" })) score -= 3.0;
                     if (is_snip and std.mem.indexOfScalar(u8, text, '?') != null) score -= 3.0;
-                    // Pronoun-initial sentences print without their subject: demote, do not ban.
-                    for ([_][]const u8{ "He ", "She ", "They ", "This " }) |pr| {
-                        if (startsWithCi(disp, pr)) score -= 2.5;
-                    }
-                    score -= @as(f32, @floatFromInt(cand.len)) / 60.0;
+                    if (startsWithAnyCi(disp, &.{ "He ", "She ", "They ", "This ", "These ", "Those ", "It ", "My ", "I " })) score -= 2.5;
+                    if (disp.len > 5 and std.ascii.isDigit(disp[0]) and std.ascii.isDigit(disp[1]) and std.ascii.isDigit(disp[2]) and std.ascii.isDigit(disp[3]) and disp[4] == ':') score -= 3.0;
+                    score -= @as(f32, @floatFromInt(cand.len)) / 90.0;
                     if (cand.len > 320) score -= 3.0 else if (cand.len > 220) score -= 1.5;
-                    // Lead-position bonus is meaningless in snippets (all start at ~0); fetched pages only.
                     if (!is_snip) {
                         if (start < 300) score += 3.0 else if (start < 1200) score += 1.0;
                     }
-                    if (best == null or score > best.?.score) best = .{ .score = score, .text = disp, .doc = 0, .hits = hits, .pat = pat_found or causal_found };
+                    if (best == null or score > best.?.score) best = .{ .score = score, .text = disp, .doc = 0, .hits = hits, .pat = pat_found or causal_found, .tail = last2_ok, .spat = strong_pat_found, .won = won_ok };
                 }
             }
             sidx += 1;
@@ -1282,56 +1782,34 @@ fn bestSentences(text: []const u8, terms: []const []const u8, doc_bonus: f32, mi
 }
 fn salientTokens(sentence: []const u8, terms: []const []const u8, out: *List([]const u8)) !void {
     var i: usize = 0;
-    while (i < sentence.len) {
-        while (i < sentence.len and !isAlnum(sentence[i])) i += 1;
-        const start = i;
-        while (i < sentence.len and isAlnum(sentence[i])) i += 1;
-        const w = sentence[start..i];
+    while (nextTok(sentence, &i)) |tk| {
+        const w = tk.tok;
         if (w.len < 2) continue;
-        var has_digit = false;
-        for (w) |c| {
-            if (c >= '0' and c <= '9') has_digit = true;
-        }
-        var in_terms = false;
-        for (terms) |t| {
-            if (eqlCi(t, w)) in_terms = true;
-        }
+        const has_digit = anyDigit(w);
+        const in_terms = inList(terms, w);
         if (has_digit or (w.len >= 5 and !in_terms and !isStop(w))) {
-            var dup = false;
-            for (out.items) |o| {
-                if (eqlCi(o, w)) dup = true;
-            }
+            const dup = inList(out.items, w);
             if (!dup) try out.append(g_alloc, w);
         }
     }
 }
 
-// Count distinct long (>=4, non-stop) tokens of `a` that also occur in `b`.
 fn sharedLongTokens(a: []const u8, b: []const u8) usize {
     var count: usize = 0;
     var i: usize = 0;
-    while (i < a.len) {
-        while (i < a.len and !isAlnum(a[i])) i += 1;
-        const start = i;
-        while (i < a.len and isAlnum(a[i])) i += 1;
-        const w = a[start..i];
+    while (nextTok(a, &i)) |ta| {
+        const w = ta.tok;
         if (w.len < 4 or isStop(w)) continue;
         var dup = false;
         var j: usize = 0;
-        while (j < start) {
-            while (j < a.len and !isAlnum(a[j])) j += 1;
-            const s2 = j;
-            while (j < a.len and isAlnum(a[j])) j += 1;
-            if (eqlCi(a[s2..j], w)) dup = true;
-            if (j >= start) break;
+        while (nextTok(a, &j)) |tb| {
+            if (eqlCi(tb.tok, w)) dup = true;
+            if (tb.start >= ta.start) break;
         }
         if (dup) continue;
         var k: usize = 0;
-        while (k < b.len) {
-            while (k < b.len and !isAlnum(b[k])) k += 1;
-            const s3 = k;
-            while (k < b.len and isAlnum(b[k])) k += 1;
-            if (eqlCi(b[s3..k], w)) {
+        while (nextTok(b, &k)) |tk| {
+            if (eqlCi(tk.tok, w)) {
                 count += 1;
                 break;
             }
@@ -1340,21 +1818,49 @@ fn sharedLongTokens(a: []const u8, b: []const u8) usize {
     return count;
 }
 
-const eco_map = [_][2][]const u8{
-    .{ "zig", "ziglang.org" },              .{ "python", "docs.python.org" },          .{ "rust", "doc.rust-lang.org" },
-    .{ "golang", "go.dev" },                .{ "go", "go.dev" },                       .{ "typescript", "typescriptlang.org" },
-    .{ "fastapi", "fastapi.tiangolo.com" }, .{ "django", "docs.djangoproject.com" },   .{ "react", "react.dev" },
-    .{ "nodejs", "nodejs.org" },            .{ "node", "nodejs.org" },                 .{ "mdn", "developer.mozilla.org" },
-    .{ "java", "docs.oracle.com" },         .{ "cpp", "cppreference.com" },            .{ "linux", "man7.org" },
-    .{ "nextjs", "nextjs.org" },            .{ "vue", "vuejs.org" },                   .{ "angular", "angular.dev" },
-    .{ "svelte", "svelte.dev" },            .{ "flask", "flask.palletsprojects.com" }, .{ "docker", "docs.docker.com" },
-    .{ "kotlin", "kotlinlang.org" },        .{ "php", "php.net" },                     .{ "nuxt", "nuxt.com" },
-};
-fn ecoHost(first_word: []const u8) ?[]const u8 {
-    for (eco_map) |e| {
-        if (eqlCi(e[0], first_word)) return e[1];
+const loc_codes = [_][]const u8{ "ko", "de", "es", "fr", "ja", "ru", "it", "ar", "hi", "pt", "pt-br", "zh-cn", "zh-tw", "zh-hans", "zh-hant" };
+fn isLocalizedFirstLabel(host: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, host, '.') orelse return false;
+    return inList(&loc_codes, host[0..dot]);
+}
+fn isCommunityHost(host: []const u8) bool {
+    return startsWithAnyCi(host, &.{ "users.", "forum.", "community.", "discuss.", "blog." });
+}
+fn ecoHostOk(host: []const u8, eco: []const u8) bool {
+    return containsCi(host, eco) and !isLocalizedSubdomain(host, eco) and !isCommunityHost(host);
+}
+fn hostHasEcoName(host: []const u8, name: []const u8) bool {
+    var it = std.mem.splitScalar(u8, host, '.');
+    while (it.next()) |lab| {
+        if (lab.len < name.len or !eqlCi(lab[0..name.len], name)) continue;
+        var rem = lab[name.len..];
+        while (rem.len > 0 and (rem[0] == '-' or rem[0] == '_')) rem = rem[1..];
+        if (rem.len == 0 or eqlCi(rem, "lang") or eqlCi(rem, "js")) return true;
     }
-    return null;
+    return false;
+}
+fn inferEcoHost(results: *List(Res), name: []const u8) ?[]const u8 {
+    if (name.len < 2) return null;
+    var best_host: ?[]const u8 = null;
+    var best_score: f32 = 0;
+    for (results.items) |r| {
+        var h = hostOf(r.url);
+        if (!hostHasEcoName(h, name) or isLocalizedFirstLabel(h) or isCommunityHost(h)) continue;
+        if (startsWithCi(h, "www.")) h = h[4..];
+        var total: f32 = 0;
+        for (results.items) |r2| {
+            var h2 = hostOf(r2.url);
+            if (startsWithCi(h2, "www.")) h2 = h2[4..];
+            if (!eqlCi(h2, h)) continue;
+            const docsish = startsWithCi(h2, "docs.") or indexOfCi(r2.url, "/docs/", 0) != null or indexOfCi(r2.url, "/documentation/", 0) != null;
+            total += if (docsish) r2.score * 3.0 else r2.score;
+        }
+        if (total > best_score) {
+            best_score = total;
+            best_host = h;
+        }
+    }
+    return best_host;
 }
 fn hasVersionSegment(url: []const u8) bool {
     var it = std.mem.splitScalar(u8, url, '/');
@@ -1369,13 +1875,6 @@ fn hasVersionSegment(url: []const u8) bool {
             k += 1;
         }
         if (digits_before and k < s.len and s[k] == '.' and k + 1 < s.len and s[k + 1] >= '0' and s[k + 1] <= '9') return true;
-    }
-    return false;
-}
-fn queryHasVersion(query: []const u8) bool {
-    var i: usize = 0;
-    while (i + 2 < query.len) : (i += 1) {
-        if (query[i] >= '0' and query[i] <= '9' and query[i + 1] == '.' and query[i + 2] >= '0' and query[i + 2] <= '9') return true;
     }
     return false;
 }
@@ -1423,14 +1922,16 @@ fn versionParts(s: []const u8) [3]u32 {
     }
     return out;
 }
+fn isLocalizedSubdomain(host: []const u8, eco: []const u8) bool {
+    if (host.len <= eco.len + 1 or !std.mem.endsWith(u8, host, eco) or host[host.len - eco.len - 1] != '.') return false;
+    return inList(&loc_codes, host[0 .. host.len - eco.len - 1]);
+}
 fn adjustDocsScores(results: *List(Res), query: []const u8, eco: ?[]const u8) void {
     const req_version = extractVersion(query);
     for (results.items) |*r| {
         const h = hostOf(r.url);
         if (containsCi(h, "docs.") or startsWithCi(h, "docs") or indexOfCi(r.url, "/docs/", 0) != null or indexOfCi(r.url, "/documentation/", 0) != null) r.score *= 1.6;
         if (req_version) |v| {
-            // Explicit version named (e.g. "python 3.11"): exact-version
-            // URLs win outright; /latest/ pointers and other versions lose.
             if (urlHasVersion(r.url, v)) {
                 r.score *= 3.0;
             } else {
@@ -1439,21 +1940,17 @@ fn adjustDocsScores(results: *List(Res), query: []const u8, eco: ?[]const u8) vo
             }
         } else {
             if (containsCi(r.url, "/latest/") or containsCi(r.url, "/stable/")) r.score *= 1.15;
-            // Dotted-version URLs are usually stale snapshots: demote hard unless named.
             if (hasVersionSegment(r.url)) r.score *= 0.15;
         }
-        // Localized duplicates (/ko/docs/..., /de/...) waste top slots.
         const pfx = blk: {
             const after = if (std.mem.indexOf(u8, r.url, "://")) |p| r.url[p + 3 ..] else r.url;
             const slash = std.mem.indexOfScalar(u8, after, '/') orelse break :blk "";
             break :blk after[slash + 1 ..];
         };
         const seg_end = std.mem.indexOfScalar(u8, pfx, '/') orelse pfx.len;
-        for ([_][]const u8{ "ko", "de", "es", "fr", "ja", "ru", "it", "ar", "hi", "pt-br", "zh-cn", "zh-tw" }) |loc| {
-            if (eqlCi(pfx[0..seg_end], loc)) r.score *= 0.5;
-        }
+        if (inList(&loc_codes, pfx[0..seg_end])) r.score *= 0.5;
         if (eco) |e| {
-            // Official ecosystem host must beat multi-source blog fusion.
+            if (isLocalizedSubdomain(h, e)) r.score *= 0.05;
             if (containsCi(h, e)) r.score *= 4.0;
         }
     }
@@ -1506,6 +2003,105 @@ fn githubFetch(url: []const u8) ?[]const u8 {
     }
     return null;
 }
+fn segAfter(url: []const u8, marker: []const u8) ?[]const u8 {
+    const segs = splitPath(url);
+    if (segs.len < 2) return null;
+    for (segs[0 .. segs.len - 1], 0..) |s, i| {
+        if (!eqlCi(s, marker)) continue;
+        var id = segs[i + 1];
+        if (std.mem.indexOfAny(u8, id, "?#")) |cut| id = id[0..cut];
+        return if (id.len > 0) id else null;
+    }
+    return null;
+}
+fn redditFetch(url: []const u8) ?[]const u8 {
+    const h = hostOf(url);
+    if (!containsCi(h, "reddit.com") and !eqlCi(h, "redd.it")) return null;
+    const id = (segAfter(url, "comments") orelse blk: {
+        const segs = splitPath(url);
+        break :blk if (eqlCi(h, "redd.it") and segs.len > 0) segs[0] else null;
+    }) orelse return null;
+    const api = std.fmt.allocPrint(g_alloc, "https://arctic-shift.photon-reddit.com/api/posts/ids?ids={s}&fields=id,title,selftext,author,subreddit,num_comments", .{id}) catch return null;
+    const pf = get(api) catch return null;
+    if (!statusOk(pf.status)) return null;
+    const title = jsonField(pf.body, "title") orelse return null;
+    var out: List(u8) = .empty;
+    out.appendSlice(g_alloc, "# ") catch return null;
+    out.appendSlice(g_alloc, title) catch return null;
+    const author = jsonField(pf.body, "author") orelse "";
+    const sub = jsonField(pf.body, "subreddit") orelse "";
+    if (author.len > 0 or sub.len > 0) {
+        const meta = std.fmt.allocPrint(g_alloc, "\n\nby u/{s} in r/{s}\n", .{ author, sub }) catch "";
+        out.appendSlice(g_alloc, meta) catch return null;
+    }
+    if (jsonField(pf.body, "selftext")) |self| {
+        if (trim(self).len > 0) {
+            out.appendSlice(g_alloc, "\n") catch return null;
+            out.appendSlice(g_alloc, self) catch return null;
+            out.append(g_alloc, '\n') catch return null;
+        }
+    }
+    const tree_url = std.fmt.allocPrint(g_alloc, "https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=t3_{s}&limit=500", .{id}) catch return out.items;
+    if ((get(tree_url) catch null)) |cf| {
+        if (statusOk(cf.status)) {
+            var comments: List(u8) = .empty;
+            var pos: usize = 0;
+            var cauthor: []const u8 = "";
+            var n: usize = 0;
+            while (n < 100) {
+                const a_rel = std.mem.indexOf(u8, cf.body[pos..], "\"author\":\"");
+                const b_rel = std.mem.indexOf(u8, cf.body[pos..], "\"body\":\"");
+                const bpos = (b_rel orelse break) + pos;
+                if (a_rel) |ar| {
+                    if (pos + ar < bpos) {
+                        const r = jsonStringAt(cf.body, pos + ar + 10) catch break;
+                        cauthor = r.val;
+                        pos = r.end;
+                        continue;
+                    }
+                }
+                const r = jsonStringAt(cf.body, bpos + 8) catch break;
+                const body_txt = trim(r.val);
+                if (body_txt.len > 0 and !eqlCi(body_txt, "[deleted]") and !eqlCi(body_txt, "[removed]")) {
+                    const line = std.fmt.allocPrint(g_alloc, "- {s}: {s}\n\n", .{ cauthor, r.val }) catch break;
+                    comments.appendSlice(g_alloc, line) catch break;
+                    n += 1;
+                }
+                pos = r.end;
+            }
+            if (comments.items.len > 0) {
+                out.appendSlice(g_alloc, "\n## Comments\n\n") catch return out.items;
+                out.appendSlice(g_alloc, comments.items) catch return out.items;
+            }
+        }
+    }
+    return if (out.items.len > 0) out.items else null;
+}
+fn xFetch(url: []const u8) ?[]const u8 {
+    const h = hostOf(url);
+    if (!containsCi(h, "x.com") and !containsCi(h, "twitter.com")) return null;
+    const id = segAfter(url, "status") orelse return null;
+    if (id.len < 5) return null;
+    for (id) |c| {
+        if (c < '0' or c > '9') return null;
+    }
+    const api = std.fmt.allocPrint(g_alloc, "https://cdn.syndication.twimg.com/tweet-result?id={s}&token=x", .{id}) catch return null;
+    const f = get(api) catch return null;
+    if (!statusOk(f.status)) return null;
+    const text = jsonField(f.body, "text") orelse return null;
+    var out: List(u8) = .empty;
+    if (std.mem.indexOf(u8, f.body, "\"user\":{")) |ui| {
+        const screen = jsonField(f.body[ui..], "screen_name") orelse "";
+        const name = jsonField(f.body[ui..], "name") orelse "";
+        if (screen.len > 0) {
+            const head = std.fmt.allocPrint(g_alloc, "@{s} ({s})\n\n", .{ screen, name }) catch "";
+            out.appendSlice(g_alloc, head) catch return null;
+        }
+    }
+    out.appendSlice(g_alloc, text) catch return null;
+    out.append(g_alloc, '\n') catch return null;
+    return if (trim(out.items).len > 0) out.items else null;
+}
 fn joinFrom(segs: []const []const u8, from: usize) []const u8 {
     var out: List(u8) = .empty;
     for (segs[from..], 0..) |s, i| {
@@ -1550,6 +2146,7 @@ const usage =
     \\  qany <url>
     \\  qany docs <name> <query>
     \\  qany docs <name> <version> <query>
+    \\  qany research <query>
     \\
     \\Explicit (optional):
     \\  qany search <query>
@@ -1561,33 +2158,46 @@ fn byScore(_: void, a: Res, b: Res) bool {
     return a.score > b.score;
 }
 
-fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool, eco: ?[]const u8) !bool {
+const Mode = enum { search, docs, research };
+
+fn bySentScore(_: void, a: Sent, b: Sent) bool {
+    return a.score > b.score;
+}
+
+fn upsertPerSource(list: *List(Sent), doc_res_idx: []const usize, s: Sent) !void {
+    for (list.items) |*e| {
+        if (doc_res_idx[e.doc] == doc_res_idx[s.doc]) {
+            if (s.score > e.score) e.* = s;
+            return;
+        }
+    }
+    try list.append(g_alloc, s);
+}
+
+fn fetchParse(url: []const u8, extra: []const std.http.Header, parser: *const fn ([]const u8, *List(Res)) anyerror!void, results: *List(Res)) u32 {
+    const f = (fetchH(url, extra) catch null) orelse return 0;
+    if (statusOk(f.status)) parser(f.body, results) catch {};
+    return @backingInt(f.status);
+}
+fn getParse(url: []const u8, parser: *const fn ([]const u8, *List(Res)) anyerror!void, results: *List(Res)) u32 {
+    return fetchParse(url, &.{.{ .name = "Accept", .value = ACCEPT }}, parser, results);
+}
+fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_name: ?[]const u8) !bool {
     var results: List(Res) = .empty;
-    // Brave fuzzy-matches long queries, so it keeps the verbatim query; Wikipedia below does not.
     {
         const enc = try percentEncode(query, false);
         const u = try std.fmt.allocPrint(g_alloc, "https://search.brave.com/search?q={s}&source=web", .{enc});
-        if ((get(u) catch null)) |f| {
-            if (statusOk(f.status)) parseBrave(f.body, &results) catch {};
-        }
+        _ = getParse(u, parseBrave, &results);
     }
-    // html endpoint only if lite yielded nothing: on a 202 page, a second request worsens rate-limiting.
     {
         const enc = try percentEncode(query, false);
         const before = results.items.len;
-        var lite_200 = false;
         const u = try std.fmt.allocPrint(g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc});
-        if ((get(u) catch null)) |f| {
-            lite_200 = @backingInt(f.status) == 200;
-            if (statusOk(f.status)) parseDDG(f.body, &results) catch {};
-        }
+        const lite_200 = getParse(u, parseDDG, &results) == 200;
         if (lite_200 and results.items.len == before) {
             const u_html = try std.fmt.allocPrint(g_alloc, "https://html.duckduckgo.com/html/?q={s}", .{enc});
-            if ((get(u_html) catch null)) |f| {
-                if (statusOk(f.status)) parseDDG(f.body, &results) catch {};
-            }
+            _ = getParse(u_html, parseDDG, &results);
         }
-        // Long queries draw DDG's 202 challenge; retry once with salient terms only.
         if (results.items.len == before or query.len > 60) {
             const short_terms = shortQueryTerms(query) catch &.{};
             if (short_terms.len > 0) {
@@ -1595,9 +2205,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
                 if (!std.mem.eql(u8, short_q, query)) {
                     const enc2 = percentEncode(short_q, false) catch query;
                     const u_short = std.fmt.allocPrint(g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc2}) catch query;
-                    if ((get(u_short) catch null)) |f| {
-                        if (statusOk(f.status)) parseDDG(f.body, &results) catch {};
-                    }
+                    _ = getParse(u_short, parseDDG, &results);
                 }
             }
         }
@@ -1605,25 +2213,14 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
     {
         const enc = try percentEncode(query, false);
         const u = try std.fmt.allocPrint(g_alloc, "https://search.marginalia.nu/search?query={s}", .{enc});
-        if ((get(u) catch null)) |f| {
-            if (statusOk(f.status)) parseMargHtml(f.body, &results) catch {};
-        }
+        _ = getParse(u, parseMargHtml, &results);
     }
     if (g_marg_explicit) {
         const enc = try percentEncode(query, false);
         const u = try std.fmt.allocPrint(g_alloc, "https://api2.marginalia-search.com/search?query={s}&count=10", .{enc});
-        const f = fetchH(u, &.{
-            .{ .name = "API-Key", .value = g_marg_key },
-            .{ .name = "Accept", .value = "application/json" },
-        }) catch null;
-        if (f) |fr| {
-            if (statusOk(fr.status)) parseMarginalia(fr.body, &results) catch {};
-        }
+        _ = fetchParse(u, &.{ .{ .name = "API-Key", .value = g_marg_key }, .{ .name = "Accept", .value = "application/json" } }, parseMarginalia, &results);
     }
-    // Wikipedia only as fallback in docs mode: it pollutes official results.
-    if (!docs_mode or results.items.len == 0) {
-        // Wikipedia search ANDs its terms: a 30-word question returns nothing.
-        // Long queries go in as their first few salient terms.
+    if (mode != .docs or results.items.len == 0) {
         var wiki_q: []const u8 = query;
         if (query.len > 60) {
             const st = shortQueryTerms(query) catch &.{};
@@ -1631,33 +2228,39 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
         }
         const enc = try percentEncode(wiki_q, false);
         const u = try std.fmt.allocPrint(g_alloc, "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={s}&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json", .{enc});
-        if ((get(u) catch null)) |f| {
-            if (statusOk(f.status)) parseWiki(f.body, &results) catch {};
-        }
+        _ = getParse(u, parseWiki, &results);
     }
     const terms = if (query.len > 60) (shortQueryTerms(query) catch try queryTerms(query)) else try queryTerms(query);
     const need_digit = queryNeedsDigit(query);
     const current_val = maxYearIn(query) == 0 and (containsCi(query, "population") or containsCi(query, "price") or containsCi(query, "cost") or containsCi(query, "today") or containsCi(query, "current") or containsCi(query, "latest"));
-    const min_hits: usize = if (terms.len < 2) 1 else @max(2, (terms.len + 1) / 2);
+    const min_hits: usize = blk: {
+        const base: usize = if (terms.len < 2) 1 else @max(2, (terms.len + 1) / 2);
+        break :blk if (need_digit and base > 2) base - 1 else base;
+    };
     const why_how = blk: {
         const fwq = firstWord(trim(query)).word;
         if (eqlCi(fwq, "why") or eqlCi(fwq, "how")) break :blk true;
-        // Long questions bury the why/how.
         break :blk query.len > 60 and (containsCi(query, " why ") or containsCi(query, " how do") or containsCi(query, " how to") or containsCi(query, " how can"));
     };
-    // llms.txt at the eco host is the cleanest latest-version source when it exists.
+    const date_ask = blk: {
+        const fwq = firstWord(trim(query));
+        if (eqlCi(fwq.word, "when")) {
+            const sw = firstWord(fwq.rest).word;
+            if (inList(&.{ "was", "were", "did", "does", "is", "will", "can" }, sw)) break :blk true;
+        }
+        break :blk containsCi(query, "what year") or containsCi(query, "release date");
+    };
+    const eco: ?[]const u8 = if (mode == .docs and eco_name != null) inferEcoHost(&results, eco_name.?) else null;
     var docs_ans: ?Sent = null;
     var docs_ans_url: []const u8 = "";
-    // llms.txt at a docs root always describes the latest release; never let
-    // it answer a version-pinned query with the wrong version.
-    if (docs_mode and extractVersion(query) == null) {
+    if (mode == .docs and extractVersion(query) == null) {
         if (eco) |host| {
             for ([_][]const u8{ "/llms-full.txt", "/llms.txt" }) |path| {
                 const u = std.fmt.allocPrint(g_alloc, "https://{s}{s}", .{ host, path }) catch continue;
                 const f = get(u) catch continue;
                 if (!statusOk(f.status) or f.body.len < 300) continue;
                 const text = f.body[0..@min(f.body.len, 2_000_000)];
-                if (bestSentences(text, terms, 2.0, min_hits, false, why_how, need_digit, 0, current_val)) |ds| {
+                if (bestSentences(text, terms, 2.0, min_hits, false, why_how, need_digit, 0, current_val, date_ask, .{ 0, 0, 0 })) |ds| {
                     if (ds.score > 2.5) {
                         docs_ans = ds;
                         docs_ans_url = u;
@@ -1674,18 +2277,32 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
         }
         return false;
     }
-    if (docs_mode) adjustDocsScores(&results, query, eco);
+    if (mode == .docs) adjustDocsScores(&results, query, eco);
     std.mem.sort(Res, results.items, {}, byScore);
-    // Score multipliers alone lose to multi-source fusion; partition eco results to the front.
-    if (docs_mode) {
+    var eco_stale = false;
+    if (mode == .docs) {
         if (eco) |e| {
             var tier0: List(Res) = .empty;
             var tier1: List(Res) = .empty;
             var tier2: List(Res) = .empty;
             var rest: List(Res) = .empty;
             const req_v = extractVersion(query);
+            var max_ver = [_]u32{ 0, 0, 0 };
+            var max_ver_all = [_]u32{ 0, 0, 0 };
             for (results.items) |r| {
-                if (!containsCi(hostOf(r.url), e)) {
+                const rh0 = hostOf(r.url);
+                const on_eco = ecoHostOk(rh0, e);
+                for ([_][]const u8{ r.url, r.title }) |s| {
+                    const vp = versionParts(s);
+                    max_ver_all = verMax(max_ver_all, vp);
+                    if (!on_eco) continue;
+                    max_ver = verMax(max_ver, vp);
+                }
+            }
+            if (req_v == null and (max_ver[0] != 0 or max_ver[1] != 0) and verOrd(max_ver, max_ver_all) == .lt) eco_stale = true;
+            for (results.items) |r| {
+                const rh = hostOf(r.url);
+                if (!ecoHostOk(rh, e)) {
                     try rest.append(g_alloc, r);
                 } else if (req_v) |v| {
                     if (urlHasVersion(r.url, v)) {
@@ -1696,16 +2313,19 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
                 } else if (extractVersion(r.url) == null) {
                     try tier0.append(g_alloc, r);
                 } else {
-                    // Versioned eco URLs still beat third-party sources: some ecosystems have nothing else.
-                    try tier1.append(g_alloc, r);
+                    const vp = versionParts(r.url);
+                    const stale = (max_ver_all[0] != 0 or max_ver_all[1] != 0) and verOrd(vp, max_ver_all) == .lt;
+                    if (stale) {
+                        try rest.append(g_alloc, r);
+                    } else {
+                        try tier1.append(g_alloc, r);
+                    }
                 }
             }
             for (tier1.items, 0..) |rv, i| {
                 var j = i;
                 while (j > 0) : (j -= 1) {
-                    const a = versionParts(tier1.items[j - 1].url);
-                    const b = versionParts(rv.url);
-                    const less = (a[0] < b[0]) or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2])));
+                    const less = verOrd(versionParts(tier1.items[j - 1].url), versionParts(rv.url)) == .lt;
                     if (!less) break;
                     tier1.items[j] = tier1.items[j - 1];
                 }
@@ -1723,19 +2343,26 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
     }
 
     var recent_year: u32 = 0;
+    var max_ver_pool = [_]u32{ 0, 0, 0 };
     for (results.items[0..@min(results.items.len, 8)]) |r| {
         recent_year = @max(recent_year, maxYearIn(r.title));
         recent_year = @max(recent_year, maxYearIn(r.url));
         recent_year = @max(recent_year, maxYearIn(r.snippet));
+        for ([_][]const u8{ r.title, r.url, r.snippet }) |s| {
+            const vp = versionParts(s);
+            max_ver_pool = verMax(max_ver_pool, vp);
+        }
     }
     var doc_texts: List([]const u8) = .empty;
     var doc_res_idx: List(usize) = .empty;
     var doc_is_snip: List(bool) = .empty;
     var seen_hosts: List([]const u8) = .empty;
     var fetched: usize = 0;
-    // Pool: fetched text for the first 3 eligible results, plus top-8 snippets (blocked pages still answer via excerpt); snippets lose 0.6 so fetched pages win ties.
-    // shortcut: snippet sentences are engine excerpts, treated as verbatim from that source.
-    const pool = @min(results.items.len, 8);
+    const is_research = mode == .research;
+    const eff_min_hits: usize = if (is_research and terms.len >= 2) @max(2, min_hits / 2) else if (is_research) @max(1, min_hits / 2) else min_hits;
+    const fetch_cap: usize = if (is_research) 10 else 3;
+    const host_cap: usize = if (is_research) 1 else 2;
+    const pool = @min(results.items.len, if (is_research) @as(usize, 20) else @as(usize, 8));
     for (results.items[0..pool], 0..) |r, idx| {
         const h = hostOf(r.url);
         var same_host: usize = 0;
@@ -1743,7 +2370,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
             if (eqlCi(sh, h)) same_host += 1;
         }
         var page_text: ?[]const u8 = null;
-        if (fetched < 3 and same_host < 2) {
+        if (fetched < fetch_cap and same_host < host_cap) {
             try seen_hosts.append(g_alloc, h);
             fetched += 1;
             if (fetchPageArchive(r.url, false)) |p| {
@@ -1761,40 +2388,92 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
             try doc_is_snip.append(g_alloc, true);
         }
     }
-    // Only gate-passing candidates compete for best/second; a failing high scorer must not suppress a passing answer.
     var best: ?Sent = null;
     var second: ?Sent = null;
-    for (doc_texts.items, 0..) |text, di| {
-        const ridx = doc_res_idx.items[di];
-        if (docs_mode) {
-            if (eco) |e| {
-                if (!containsCi(hostOf(results.items[ridx].url), e)) continue;
-            }
-        }
-        const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
-        const bonus = rank_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
-        if (bestSentences(text, terms, bonus, min_hits, doc_is_snip.items[di], why_how, need_digit, recent_year, current_val)) |s0| {
-            var s = s0;
-            s.doc = di;
-            const hits_ok = s.hits >= min_hits or (terms.len == 2 and s.hits == 1 and s.pat);
-            if (s.score <= 5.0 or !hits_ok) continue;
-            if (best == null or s.score > best.?.score) {
-                if (best) |old| {
-                    if (doc_res_idx.items[old.doc] != ridx) second = old;
+    var per_source: List(Sent) = .empty;
+    var best_from_relaxed = false;
+    for (0..2) |pass| {
+        if (pass == 1 and (best != null or mode != .docs or eco == null or eco_stale)) break;
+        const docs_relaxed = pass == 1;
+        for (doc_texts.items, 0..) |text, di| {
+            const ridx = doc_res_idx.items[di];
+            if (mode == .docs and !eco_stale and !docs_relaxed) {
+                if (eco) |e| {
+                    const rh2 = hostOf(results.items[ridx].url);
+                    if (!ecoHostOk(rh2, e)) continue;
                 }
-                best = s;
-            } else if (second == null or (ridx != doc_res_idx.items[best.?.doc] and s.score > second.?.score)) {
-                second = s;
+            }
+            if (mode == .docs and eco_stale) {
+                if (eco) |e| {
+                    const src = results.items[ridx];
+                    const rh3 = hostOf(src.url);
+                    if (!ecoHostOk(rh3, e)) {
+                        const vu = versionParts(src.url);
+                        const vt = versionParts(src.title);
+                        const has_v = (vu[0] != 0 or vu[1] != 0) or (vt[0] != 0 or vt[1] != 0);
+                        const docsish = containsCi(rh3, "docs.") or containsCi(src.url, "/docs/") or containsCi(src.url, "/documentation/");
+                        if (!has_v and !docsish) continue;
+                    }
+                }
+            }
+            const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
+            const bonus = rank_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
+            if (bestSentences(text, terms, bonus, eff_min_hits, doc_is_snip.items[di], why_how, need_digit, recent_year, current_val, date_ask, max_ver_pool)) |s0| {
+                var s = s0;
+                if (s.text.len < 55) continue;
+                s.doc = di;
+                const hits_ok = s.hits >= eff_min_hits or (terms.len == 2 and s.hits == 1 and s.pat) or (s.hits >= 1 and s.hits + 1 >= eff_min_hits and eff_min_hits <= 2 and s.spat) or (why_how and s.hits >= 1 and s.pat) or s.tail or s.won;
+                const score_ok = if (is_research) s.score > 3.5 else s.score > 4.0;
+                if (!score_ok or !hits_ok) continue;
+                if (is_research) {
+                    var ev_ok = true;
+                    if (terms.len >= 3) {
+                        const lt = terms[terms.len - 1];
+                        const lt_digit = allDigits(lt);
+                        const lt_intent = inList(&.{ "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had", "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost", "work", "works" }, lt);
+                        if (!lt_digit and !lt_intent and termHit(s.text, lt) == null and !(lt.len >= 6 and containsCi(s.text, lt[0..6])) and fuzzyTermHit(s.text, lt) == null) ev_ok = false;
+                    }
+                    if (ev_ok) try upsertPerSource(&per_source, doc_res_idx.items, s);
+                }
+                if (best == null or s.score > best.?.score) {
+                    if (best) |old| {
+                        if (doc_res_idx.items[old.doc] != ridx) second = old;
+                    }
+                    best = s;
+                    if (docs_relaxed) best_from_relaxed = true;
+                } else if (second == null or (ridx != doc_res_idx.items[best.?.doc] and s.score > second.?.score)) {
+                    second = s;
+                }
             }
         }
     }
 
     if (docs_ans) |d| {
         try out.writer.print("Docs, latest version, verbatim from {s}:\n{s}\n\n", .{ docs_ans_url, try collapseWs(d.text) });
+    } else if (is_research) {
+        if (per_source.items.len > 0) {
+            std.mem.sort(Sent, per_source.items, {}, bySentScore);
+            try out.writer.print("Research evidence, verbatim per source:\n", .{});
+            var printed: List([]const u8) = .empty;
+            var shown_ev: usize = 0;
+            for (per_source.items) |e| {
+                if (shown_ev >= 6) break;
+                const txt = try collapseWs(e.text);
+                var dup = false;
+                for (printed.items) |p| {
+                    if (std.mem.eql(u8, p, txt)) dup = true;
+                }
+                if (dup) continue;
+                try printed.append(g_alloc, txt);
+                try out.writer.print("{s} [{d}]\n", .{ txt, doc_res_idx.items[e.doc] + 1 });
+                shown_ev += 1;
+            }
+            if (shown_ev > 0) try out.writer.print("\n", .{});
+        }
     } else if (best) |b| {
-        const docs_ok = !docs_mode or eco == null or containsCi(hostOf(results.items[doc_res_idx.items[b.doc]].url), eco.?);
-        const hits_ok = b.hits >= min_hits or (terms.len == 2 and b.hits == 1 and b.pat);
-        if (b.score > 5.0 and hits_ok and docs_ok) {
+        const docs_ok = mode != .docs or eco == null or eco_stale or best_from_relaxed or ecoHostOk(hostOf(results.items[doc_res_idx.items[b.doc]].url), eco.?);
+        const hits_ok = b.hits >= min_hits or (terms.len == 2 and b.hits == 1 and b.pat) or (b.hits >= 1 and b.hits + 1 >= min_hits and min_hits <= 2 and b.spat) or (why_how and b.hits >= 1 and b.pat) or b.tail or b.won;
+        if (terms.len > 1 and b.score > 4.0 and hits_ok and docs_ok) {
             var toks: List([]const u8) = .empty;
             try salientTokens(b.text, terms, &toks);
             var support: usize = 0;
@@ -1818,23 +2497,23 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
                     }
                 }
             }
-            // Token overlap is weak evidence, not claim agreement (every page
-            // about a topic shares its vocabulary), so say what was checked.
             if (support > 0) {
                 try out.writer.print("Answer, verbatim (matching terms in {d} other source{s}):\n", .{ support, if (support == 1) "" else "s" });
-            } else {
+            } else if (doc_res_idx.items[b.doc] == 0) {
                 try out.writer.print("Answer, verbatim from the top source:\n", .{});
+            } else {
+                try out.writer.print("Answer, verbatim from source [{d}]:\n", .{doc_res_idx.items[b.doc] + 1});
             }
             try out.writer.print("{s} [{d}]\n", .{ try collapseWs(b.text), doc_res_idx.items[b.doc] + 1 });
             if (second) |s2| {
-                if (s2.score > 5.0 and s2.hits >= min_hits and doc_res_idx.items[s2.doc] != doc_res_idx.items[b.doc] and sharedLongTokens(b.text, s2.text) >= 2) {
+                if (s2.score > 4.0 and s2.hits >= min_hits and doc_res_idx.items[s2.doc] != doc_res_idx.items[b.doc] and sharedLongTokens(b.text, s2.text) >= 2) {
                     try out.writer.print("{s} [{d}]\n", .{ try collapseWs(s2.text), doc_res_idx.items[s2.doc] + 1 });
                 }
             }
             try out.writer.print("\n", .{});
         }
     }
-    const show = @min(results.items.len, 8);
+    const show = @min(results.items.len, if (is_research) @as(usize, 20) else @as(usize, 8));
     for (results.items[0..show], 0..) |r, i| {
         try out.writer.print("{d}. {s}: {s}\n", .{ i + 1, r.title, hostOf(r.url) });
         if (r.snippet.len > 0) try out.writer.print("   {s}\n", .{r.snippet});
@@ -1843,16 +2522,30 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, docs_mode: bool,
     return true;
 }
 
+fn noResultsMsg(docs: bool) []const u8 {
+    if (g_any_ok.load(.acquire)) return if (docs) "qany: no docs results found.\n" else "qany: no results found.\n";
+    return if (docs) "qany: no docs results. All search sources unreachable or blocked\n" else "qany: no results. All search sources unreachable or blocked\n";
+}
+fn printFetchFail(out: *std.Io.Writer.Allocating, url: []const u8) !void {
+    if (g_last_fetch_status >= 400) {
+        try out.writer.print("qany: could not fetch {s} (HTTP {d})\n", .{ url, g_last_fetch_status });
+    } else {
+        try out.writer.print("qany: could not fetch {s}\n", .{url});
+    }
+}
 fn runFetch(out: *std.Io.Writer.Allocating, url_raw: []const u8) !bool {
     const url = withScheme(trim(url_raw));
-    if (githubFetch(url)) |text| {
-        const shown = truncateWords(text, 20000);
-        try out.writer.print("{s}\n", .{shown});
-        if (shown.len < text.len) try out.writer.print("\n… [truncated]\n", .{});
-        return true;
+    for ([_]*const fn ([]const u8) ?[]const u8{ githubFetch, redditFetch, xFetch }) |special| {
+        if (special(url)) |text| {
+            const shown = truncateWords(text, 20000);
+            try out.writer.print("{s}\n", .{shown});
+            if (shown.len < text.len) try out.writer.print("\n… [truncated]\n", .{});
+            return true;
+        }
     }
     const p = fetchPage(url) orelse return false;
-    if (p.title.len > 0) try out.writer.print("{s}\n{s}\n\n", .{ url, p.title }) else try out.writer.print("{s}\n\n", .{url});
+    if (trim(p.text).len == 0) return false;
+    if (p.title.len > 0) try out.writer.print("{s}\n\n", .{p.title});
     const shown = truncateCharsLines(p.text, 20000);
     try out.writer.print("{s}\n", .{shown});
     if (shown.len < p.text.len) try out.writer.print("\n… [truncated]\n", .{});
@@ -1868,8 +2561,6 @@ fn run(init: std.process.Init) !u8 {
     g_alloc = init.arena.allocator();
     const io = init.io;
     g_client = .{ .allocator = g_alloc, .io = io };
-    // environ_map, not minimal.environ.getPosix: the latter hits a std bug
-    // on Windows (Environ.GlobalBlock.view missing) and won't compile there.
     if (init.environ_map.get("MARGINALIA_API_KEY")) |k| {
         if (k.len > 0) {
             g_marg_key = k;
@@ -1888,44 +2579,53 @@ fn run(init: std.process.Init) !u8 {
         const trimmed = trim(input);
         const fw = firstWord(trimmed);
         var handled = true;
-        // help/fetch/get/open only when they really mean it: a bare "help me ..."
-        // or "fetch rewards login" is a search query, not a subcommand.
-        if (eqlCi(trimmed, "help") or eqlCi(trimmed, "-h") or eqlCi(trimmed, "--help")) {
+        if (trimmed.len == 0) {
+            try out.writer.print("qany: no query\n{s}", .{usage});
+            code = 2;
+        } else if (eqlCi(trimmed, "help") or eqlCi(trimmed, "-h") or eqlCi(trimmed, "--help")) {
             try out.writer.print("{s}", .{usage});
-        } else if ((eqlCi(fw.word, "fetch") or eqlCi(fw.word, "get") or eqlCi(fw.word, "open")) and (fw.rest.len == 0 or looksLikeUrl(firstWord(fw.rest).word))) {
+        } else if ((eqlCi(fw.word, "fetch") or eqlCi(fw.word, "get") or eqlCi(fw.word, "open")) and (fw.rest.len == 0 or looksLikeUrl(firstWord(fw.rest).word) or std.mem.indexOfScalar(u8, fw.rest, ' ') == null)) {
             if (fw.rest.len == 0) {
                 try out.writer.print("qany: fetch needs a URL\n{s}", .{usage});
                 code = 2;
             } else if (!try runFetch(&out, firstWord(fw.rest).word)) {
-                try out.writer.print("qany: could not fetch {s}\n", .{fw.rest});
+                try printFetchFail(&out, fw.rest);
                 code = 1;
             }
         } else if (eqlCi(fw.word, "search")) {
             if (fw.rest.len == 0) {
                 try out.writer.print("qany: search needs a query\n{s}", .{usage});
                 code = 2;
-            } else if (!try runSearch(&out, fw.rest, false, null)) {
-                try out.writer.print("qany: no results. All search sources unreachable or blocked\n", .{});
+            } else if (!try runSearch(&out, fw.rest, .search, null)) {
+                try out.writer.print("{s}", .{noResultsMsg(false)});
                 code = 1;
             }
         } else if (eqlCi(fw.word, "docs") or eqlCi(fw.word, "doc") or eqlCi(fw.word, "documentation")) {
             if (fw.rest.len == 0) {
                 try out.writer.print("qany: docs needs a topic, e.g. qany docs zig http client\n{s}", .{usage});
                 code = 2;
-            } else if (!try runSearch(&out, fw.rest, true, ecoHost(firstWord(fw.rest).word))) {
-                try out.writer.print("qany: no docs results. All search sources unreachable or blocked\n", .{});
+            } else if (!try runSearch(&out, fw.rest, .docs, firstWord(fw.rest).word)) {
+                try out.writer.print("{s}", .{noResultsMsg(true)});
+                code = 1;
+            }
+        } else if (eqlCi(fw.word, "research")) {
+            if (fw.rest.len == 0) {
+                try out.writer.print("qany: research needs a query\n{s}", .{usage});
+                code = 2;
+            } else if (!try runSearch(&out, fw.rest, .research, null)) {
+                try out.writer.print("{s}", .{noResultsMsg(false)});
                 code = 1;
             }
         } else if (looksLikeUrl(trimmed)) {
             if (!try runFetch(&out, trimmed)) {
-                try out.writer.print("qany: could not fetch {s}\n", .{trimmed});
+                try printFetchFail(&out, trimmed);
                 code = 1;
             }
         } else if (secondWord(trimmed)) |sw| blk: {
             if (eqlCi(sw.b, "docs") or eqlCi(sw.b, "documentation")) {
                 const q = try std.fmt.allocPrint(g_alloc, "{s} {s}", .{ sw.a, sw.rest });
-                if (!try runSearch(&out, q, true, ecoHost(sw.a))) {
-                    try out.writer.print("qany: no docs results. All search sources unreachable or blocked\n", .{});
+                if (!try runSearch(&out, q, .docs, sw.a)) {
+                    try out.writer.print("{s}", .{noResultsMsg(true)});
                     code = 1;
                 }
             } else {
@@ -1936,15 +2636,15 @@ fn run(init: std.process.Init) !u8 {
             handled = false;
         }
         if (!handled) {
-            if (!try runSearch(&out, trimmed, false, null)) {
-                try out.writer.print("qany: no results. All search sources unreachable or blocked\n", .{});
+            if (!try runSearch(&out, trimmed, .search, null)) {
+                try out.writer.print("{s}", .{noResultsMsg(false)});
                 code = 1;
             }
         }
     }
 
     var stdout_buf: [8192]u8 = undefined;
-    var sw = std.Io.File.Writer.init(.stdout(), io, &stdout_buf);
+    var sw = std.Io.File.Writer.init(if (code != 0) .stderr() else .stdout(), io, &stdout_buf);
     try sw.interface.writeAll(out.written());
     try sw.interface.flush();
     return code;
@@ -1955,5 +2655,5 @@ pub fn main(init: std.process.Init) void {
         std.debug.print("qany: {s}\n", .{@errorName(e)});
         std.process.exit(1);
     };
-    if (code != 0) std.process.exit(code);
+    std.process.exit(code);
 }
