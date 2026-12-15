@@ -194,6 +194,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     if (mode == .docs) {
         if (eco) |e| {
             var tier0: List(util.Res) = .empty;
+            var tier0b: List(util.Res) = .empty;
             var tier1: List(util.Res) = .empty;
             var tier2: List(util.Res) = .empty;
             var rest: List(util.Res) = .empty;
@@ -229,7 +230,11 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 } else if (util.extractVersion(r.url) == null and topical) {
                     try tier0.append(util.g_alloc, r);
                 } else if (util.extractVersion(r.url) == null) {
-                    try rest.append(util.g_alloc, r);
+                    if (docsmod.isDocsishUrl(r.url)) {
+                        try tier0b.append(util.g_alloc, r);
+                    } else {
+                        try rest.append(util.g_alloc, r);
+                    }
                 } else if (!topical) {
                     try rest.append(util.g_alloc, r);
                 } else {
@@ -245,6 +250,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             sortDescByVersion(tier1.items);
             var front: List(util.Res) = .empty;
             try front.appendSlice(util.g_alloc, tier0.items);
+            try front.appendSlice(util.g_alloc, tier0b.items);
             try front.appendSlice(util.g_alloc, tier1.items);
             try front.appendSlice(util.g_alloc, tier2.items);
             sortDescByVersion(stale.items);
@@ -256,6 +262,31 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 try front.appendSlice(util.g_alloc, rest.items);
                 try front.appendSlice(util.g_alloc, stale.items);
                 results.items = front.items;
+            }
+            if (req_v == null and tier0.items.len == 0 and (stale.items.len > 0 or tier1.items.len > 0)) {
+                const stale_url = if (stale.items.len > 0) stale.items[0].url else tier1.items[0].url;
+                if (util.extractVersion(stale_url)) |sv| {
+                    const needle = std.fmt.allocPrint(util.g_alloc, "/{s}/", .{sv}) catch "";
+                    const np_opt: ?usize = if (needle.len > 2) std.mem.indexOf(u8, stale_url, needle) else null;
+                    if (np_opt) |np| {
+                        for ([_][]const u8{ "latest", "master" }) |seg| {
+                            const probed = std.mem.concat(util.g_alloc, u8, &.{ stale_url[0 .. np + 1], seg, stale_url[np + needle.len - 1 ..] }) catch continue;
+                            const page = fetchPageArchive(probed, false) orelse continue;
+                            if (page.text.len <= 200) continue;
+                            var term_hits: usize = 0;
+                            for (terms) |t| {
+                                if (util.containsCi(page.text, t)) term_hits += 1;
+                            }
+                            if (term_hits >= 2 or (terms.len < 2 and term_hits >= 1)) {
+                                var front2: List(util.Res) = .empty;
+                                try front2.append(util.g_alloc, .{ .title = if (stale.items.len > 0) stale.items[0].title else tier1.items[0].title, .url = probed, .snippet = "", .key = try util.normKey(probed), .score = 1e6 });
+                                try front2.appendSlice(util.g_alloc, results.items);
+                                results.items = front2.items;
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
