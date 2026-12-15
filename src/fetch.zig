@@ -31,11 +31,15 @@ pub const FetchSlot = struct {
     result: ?Fetched = null,
     done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 };
+pub var g_hook: ?*const fn (url: []const u8, extra: []const std.http.Header) anyerror!Fetched = null;
+pub var g_redirect_hook: ?*const fn (url: []const u8) ?[]const u8 = null;
+
 pub fn fetchWorker(slot: *FetchSlot) void {
     slot.result = fetchDirect(slot.url, slot.extra) catch null;
     slot.done.store(true, .release);
 }
 pub fn fetchDirect(url: []const u8, extra: []const std.http.Header) !Fetched {
+    if (g_hook) |h| return h(url, extra);
     var aw = std.Io.Writer.Allocating.init(util.g_alloc);
     const r = try util.g_client.fetch(.{
         .location = .{ .url = url },
@@ -71,6 +75,7 @@ pub fn redirWorker(slot: *RedirSlot) void {
     slot.done.store(true, .release);
 }
 pub fn resolveRedirectDirect(url: []const u8) ?[]const u8 {
+    if (g_redirect_hook) |h| return h(url);
     const uri = std.Uri.parse(url) catch return null;
     var req = util.g_client.request(.GET, uri, .{
         .redirect_behavior = .unhandled,
