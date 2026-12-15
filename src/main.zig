@@ -22,6 +22,17 @@ const usage =
     \\
 ;
 
+var g_color: bool = false;
+fn cBold() []const u8 {
+    return if (g_color) "\x1b[1m" else "";
+}
+fn cDim() []const u8 {
+    return if (g_color) "\x1b[2m" else "";
+}
+fn cReset() []const u8 {
+    return if (g_color) "\x1b[0m" else "";
+}
+
 fn byScore(_: void, a: util.Res, b: util.Res) bool {
     return a.score > b.score;
 }
@@ -264,7 +275,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     }
     if (results.items.len == 0) {
         if (docs_ans) |d| {
-            try out.writer.print("Docs, latest version, verbatim from {s}:\n{s}\n", .{ docs_ans_url, try util.collapseWs(d.text) });
+            try out.writer.print("{s}Docs, latest version, verbatim from {s}{s}{s}{s}:\n{s}\n", .{ cBold(), cReset(), cDim(), docs_ans_url, cReset(), try util.collapseWs(d.text) });
             return true;
         }
         return false;
@@ -527,11 +538,11 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     }
 
     if (docs_ans) |d| {
-        try out.writer.print("Docs, latest version, verbatim from {s}:\n{s}\n\n", .{ docs_ans_url, try util.collapseWs(d.text) });
+        try out.writer.print("{s}Docs, latest version, verbatim from {s}{s}{s}{s}:\n{s}\n\n", .{ cBold(), cReset(), cDim(), docs_ans_url, cReset(), try util.collapseWs(d.text) });
     } else if (is_research) {
         if (per_source.items.len > 0) {
             std.mem.sort(extract.Sent, per_source.items, {}, bySentScore);
-            try out.writer.print("Research evidence, verbatim per source:\n", .{});
+            try out.writer.print("{s}Research evidence, verbatim per source:{s}\n", .{ cBold(), cReset() });
             var printed: List([]const u8) = .empty;
             var shown_ev: usize = 0;
             for (per_source.items) |e| {
@@ -543,7 +554,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 }
                 if (dup) continue;
                 try printed.append(util.g_alloc, txt);
-                try out.writer.print("{s} [{d}]\n", .{ txt, doc_res_idx.items[e.doc] + 1 });
+                try out.writer.print("{s} {s}[{d}]{s}\n", .{ txt, cDim(), doc_res_idx.items[e.doc] + 1, cReset() });
                 shown_ev += 1;
             }
             if (shown_ev > 0) try out.writer.print("\n", .{});
@@ -581,16 +592,16 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 }
             }
             if (support > 0) {
-                try out.writer.print("Answer, verbatim (matching terms in {d} other source{s}):\n", .{ support, if (support == 1) "" else "s" });
+                try out.writer.print("{s}Answer, verbatim (matching terms in {d} other source{s}):{s}\n", .{ cBold(), support, if (support == 1) "" else "s", cReset() });
             } else if (doc_res_idx.items[b.doc] == 0) {
-                try out.writer.print("Answer, verbatim from the top source:\n", .{});
+                try out.writer.print("{s}Answer, verbatim from the top source:{s}\n", .{ cBold(), cReset() });
             } else {
-                try out.writer.print("Answer, verbatim from source [{d}]:\n", .{doc_res_idx.items[b.doc] + 1});
+                try out.writer.print("{s}Answer, verbatim from source [{d}]:{s}\n", .{ cBold(), doc_res_idx.items[b.doc] + 1, cReset() });
             }
-            try out.writer.print("{s} [{d}]\n", .{ try util.collapseWs(b.text), doc_res_idx.items[b.doc] + 1 });
+            try out.writer.print("{s} {s}[{d}]{s}\n", .{ try util.collapseWs(b.text), cDim(), doc_res_idx.items[b.doc] + 1, cReset() });
             if (second) |s2| {
                 if (s2.score > 4.0 and s2.hits >= min_hits and doc_res_idx.items[s2.doc] != doc_res_idx.items[b.doc] and extract.sharedLongTokens(b.text, s2.text) >= 2) {
-                    try out.writer.print("{s} [{d}]\n", .{ try util.collapseWs(s2.text), doc_res_idx.items[s2.doc] + 1 });
+                    try out.writer.print("{s} {s}[{d}]{s}\n", .{ try util.collapseWs(s2.text), cDim(), doc_res_idx.items[s2.doc] + 1, cReset() });
                 }
             }
             try out.writer.print("\n", .{});
@@ -598,9 +609,9 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     }
     const show = @min(results.items.len, if (is_research) @as(usize, 20) else @as(usize, 8));
     for (results.items[0..show], 0..) |r, i| {
-        try out.writer.print("{d}. {s}: {s}\n", .{ i + 1, r.title, util.hostOf(r.url) });
+        try out.writer.print("{d}. {s}{s}{s}: {s}{s}{s}\n", .{ i + 1, cBold(), r.title, cReset(), cDim(), util.hostOf(r.url), cReset() });
         if (r.snippet.len > 0) try out.writer.print("   {s}\n", .{r.snippet});
-        try out.writer.print("   {s}\n", .{r.url});
+        try out.writer.print("   {s}{s}{s}\n", .{ cDim(), r.url, cReset() });
     }
     return true;
 }
@@ -677,7 +688,7 @@ fn runFetch(out: *std.Io.Writer.Allocating, url_raw: []const u8) !bool {
     if (sources.isYoutube(url)) return false;
     const p = fetchPage(url) orelse return false;
     if (util.trim(p.text).len == 0) return false;
-    if (p.title.len > 0) try out.writer.print("{s}\n\n", .{p.title});
+    if (p.title.len > 0) try out.writer.print("{s}{s}{s}\n\n", .{ cBold(), p.title, cReset() });
     const shown = truncateCharsLines(p.text, 20000);
     try out.writer.print("{s}\n", .{shown});
     if (shown.len < p.text.len) try out.writer.print("\n… [truncated]\n", .{});
@@ -728,6 +739,10 @@ fn run(init: std.process.Init) !u8 {
             util.g_marg_key = k;
             util.g_marg_explicit = true;
         }
+    }
+    {
+        const dumb = if (init.environ_map.get("TERM")) |t| util.eqlCi(t, "dumb") else false;
+        g_color = init.environ_map.get("NO_COLOR") == null and !dumb and (std.Io.File.stdout().isTty(io) catch false);
     }
     maybeNotifyUpdate(init);
 
