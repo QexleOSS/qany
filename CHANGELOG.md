@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+### Added
+
+- Unversioned docs queries with stale or older official pages probe the `latest` and `master` URL forms and front the first fetched page that answers.
+
+### Changed
+
+- X fetches mark note tweets ending mid-word with `… [truncated]`.
+
+### Fixed
+
+- Page text drops pilcrow marks (`¶`). Wikipedia citation stripping takes dotted groups (`[1.]`).
+- Reddit archive lookups retry on failure, three tries for the post and two for the comments, 500 ms apart.
+- Wikipedia search snippets strip citation markers like fetched Wikipedia pages.
+- Docs mode ranks unversioned official docs pages ahead of versioned official pages (topical unversioned hits lead).
+- Research evidence drops a sentence contained in a printed sentence or containing one, past exact duplicates.
+- Comment lines join across a slash break and `//` markers strip before scoring, so commented text can answer.
+- Answer tails taken from the last line start with a capital, a digit, or a quote.
+- Term hits touching a dot count at most twice per sentence, the second within the first 40 characters. Long terms lose the four-letter prefix fallback; five letters is the shortest prefix.
+- Aim-framed meta sentences (`the aim of this study`, `we aimed to`, `systematically review the current evidence`) and `Dive into` starters do not answer.
+- Two-term `originate` and `origin` asks pass the last-term gate on a strong-pattern sentence hitting the first term.
+- Scoring adds 1.5 for a sentence starting with the last query term; `Because` joins the demoted sentence starters.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
@@ -14,7 +36,7 @@ All notable changes to this project will be documented in this file. We follow [
 ### Changed
 
 - Source builds run `zig build-exe -O ReleaseFast src/main.zig` from a `src/` module layout. The binary and CLI stay unchanged.
-- Docs mode requires an official-host match when the ecosystem is known, in the first pass and at the answer gate. A `docs.` host or a `/docs/` path alone falls short, and relaxed-pass answers need the host match too.
+- Docs mode requires an official-host match when the ecosystem is known, in the first pass and at the answer gate. A `docs.` host or a `/docs/` path alone falls short & relaxed-pass answers need the host match too.
 - The release workflow drops the x86_64-linux-musl smoke test step.
 
 ### Fixed
@@ -23,7 +45,7 @@ All notable changes to this project will be documented in this file. We follow [
 - Answer sentences must hit a distinctive (non-generic) query term. Off-topic pages sharing filler words (`systematic review` for a coffee question) do not answer. Search and research drop results matching no distinctive term; when filler remains alone (web engines failed), qany reports no results.
 - `who won X in <year>` answers require the year, a final/title/championship context, or an exact `won`; `previously` wins and `favourites to win` do not answer. `how old` answers require a year-scale unit, so `20 minutes` cannot answer the age of the universe; `age` counts as a hit for `old`.
 - Docs mode puts fresh official results ahead of stale official versions (Zig 0.11 docs rank behind fresh results); a topical stale official page fronts third-party results when no fresh official page exists. It counts versions mentioned in snippets when finding the newest version. Docs mode skips Wikipedia generator hits when web engines fail.
-- Unknown options (`qany --bogus`, `qany -x`) print usage and exit 2. Meta/intro sentences (`the good news is`, `learning how to`, `don't miss`, `Complete … guide …`) and no-verb title fragments ending in `on <Site>.` do not answer. Meta coverage grows with `we will explore`, `you now know`, `is not just about`, `See the …` starters, and numbered headings carrying a year and `-` in the first 70 characters.
+- Unknown options (`qany --bogus`, `qany -x`) print usage and exit 2. Meta/intro sentences (`the good news is`, `learning how to`, `don't miss`, `Complete … guide …`) and no-verb title fragments ending in `on <Site>.` do not answer. Meta coverage grows with `we will explore`, `you now know`, `is not just about`, `See the …` starters & numbered headings carrying a year and `-` in the first 70 characters.
 - Query terms keep dotted numbers whole (`3.11`) and keep single digits, so `type 2` asks carry the `2`. Candidates naming a different type (`type 1`, `T1D`, `T2D`) do not answer type-number asks.
 - Event patterns (`was built`, `founded in`, `born in`, `released in`) count as definitional patterns. Date asks add score when the year follows an event word within 45 characters and the first query term hits before the year.
 - URL trimming keeps balanced closing brackets, so `Foo_(bar)` URLs stay whole in fetch arguments.
