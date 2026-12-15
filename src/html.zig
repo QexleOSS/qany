@@ -2,7 +2,7 @@ const std = @import("std");
 const List = std.ArrayList;
 const util = @import("util.zig");
 
-pub const skip_tags = [_][]const u8{ "script", "style", "head", "nav", "header", "footer", "noscript", "svg", "form", "button", "iframe", "select", "dialog", "aside" };
+pub const skip_tags = [_][]const u8{ "script", "style", "head", "nav", "header", "footer", "noscript", "svg", "form", "button", "iframe", "select", "dialog", "aside", "figcaption" };
 pub const block_tags = [_][]const u8{ "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "main", "table", "ul", "ol", "blockquote", "pre", "figure", "figcaption", "br", "hr", "dt", "dd" };
 
 pub fn namedEntity(ent: []const u8) ?[]const u8 {
