@@ -445,7 +445,47 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     }
                 }
                 var boilerplate = tail_weak;
-                if (util.containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "easy ways to", "simple ways to", "plenty of easy ways", "many ways to", "several ways to", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to", "we will explore", "we'll explore", "we’ll explore", "you now know", "this is my understanding", "isn't just about", "isn’t just about", "is not just about", "is a very important part of", "ask question asked", "is a common task in", "the aim of this study", "aimed to summarize", "aimed to assess", "aimed to evaluate", "aim of this review", "we aimed to", "systematically review the current evidence" })) boilerplate = true;
+                if (util.containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "easy ways to", "simple ways to", "plenty of easy ways", "many ways to", "several ways to", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to", "we will explore", "we'll explore", "we’ll explore", "you now know", "this is my understanding", "isn't just about", "isn’t just about", "is not just about", "is a very important part of", "ask question asked", "is a common task in", "the aim of this study", "aimed to summarize", "aimed to assess", "aimed to evaluate", "aim of this review", "we aimed to", "systematically review the current evidence", "learn more about", "we reviewed ", "we examined ", "we investigated ", "for instructions, refer", "today's article", "today’s article", "here's our ", "here is our ", "here’s our ", "here is our " })) boilerplate = true;
+                if (!boilerplate) {
+                    var ai2: usize = 0;
+                    if (util.nextTok(disp, &ai2)) |ftk| {
+                        if (util.inList(&.{ "it", "this", "these", "those", "they", "he", "she" }, ftk.tok)) {
+                            const head = disp[0..@min(disp.len, 40)];
+                            var head_has_term = false;
+                            for (terms) |t| {
+                                if (termHit(head, t) != null or fuzzyTermHit(head, t) != null) head_has_term = true;
+                            }
+                            if (!head_has_term) boilerplate = true;
+                        }
+                    }
+                    if (util.containsAnyCi(disp, &.{ "this practice", "this procedure", "this process", "this method", "this approach", "this technique", "this thing" })) {
+                        var generic_in_terms = false;
+                        for (terms) |t| {
+                            if (util.inList(&.{ "practice", "procedure", "process", "method", "approach", "technique", "thing" }, t)) generic_in_terms = true;
+                        }
+                        if (!generic_in_terms) boilerplate = true;
+                    }
+                    var gi: usize = 1;
+                    while (gi + 1 < disp.len) : (gi += 1) {
+                        if (disp[gi] == '.' and disp[gi + 1] >= 'A' and disp[gi + 1] <= 'Z' and disp[gi - 1] >= 'a' and disp[gi - 1] <= 'z') boilerplate = true;
+                    }
+                    var d0: usize = 0;
+                    while (d0 < disp.len and d0 < 2 and disp[d0] >= '0' and disp[d0] <= '9') d0 += 1;
+                    if (d0 >= 1 and d0 + 1 < disp.len and disp[d0] == ',' and disp[d0 + 1] == ' ') {
+                        var nd: usize = 0;
+                        while (d0 + 2 + nd < disp.len and disp[d0 + 2 + nd] >= '0' and disp[d0 + 2 + nd] <= '9') nd += 1;
+                        if (nd == 4) boilerplate = true;
+                    }
+                    var has_nonascii_term = false;
+                    var script_ok = false;
+                    for (terms) |t| {
+                        for (t) |ch| {
+                            if (ch >= 0x80) has_nonascii_term = true;
+                        }
+                        if (has_nonascii_term and (termHit(disp, t) != null or fuzzyTermHit(disp, t) != null)) script_ok = true;
+                    }
+                    if (has_nonascii_term and !script_ok) boilerplate = true;
+                }
                 if (!boilerplate) {
                     var want_digit = false;
                     for (terms) |t| {
@@ -596,7 +636,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         if (ai < disp.len and disp[ai] >= 'A' and disp[ai] <= 'Z' and maxYearIn(disp[0..@min(disp.len, 70)]) > 0 and util.containsCi(disp[0..@min(disp.len, 70)], " - ")) boilerplate = true;
                     }
                 }
-                if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Dive into ", "Introduction Overview ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete ", "See the ", "See how ", "See why ", "See when ", "We will explore ", "We'll explore ", "We’ll explore " })) boilerplate = true;
+                if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Dive into ", "Introduction Overview ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete ", "See the ", "See how ", "See why ", "See when ", "We will explore ", "We'll explore ", "We’ll explore ", "Find the ", "Find a ", "Find your ", "Learn more ", "Order from ", "Order your ", "Order now", "Book your ", "Shop now", "Download now", "Get the app" })) boilerplate = true;
                 if (!boilerplate) {
                     if (std.mem.indexOf(u8, disp, ": ")) |colon| {
                         if (colon <= 45) {
@@ -633,7 +673,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     if (disp.len > 0 and disp[0] == '"') boilerplate = true;
                 }
                 const is_question = std.mem.indexOfScalar(u8, cand, '?') != null;
-                const pat_found = util.containsAnyCi(cand, &.{ " is a ", " is an ", " is the ", " been the ", " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for", " was built", " was founded", " was opened", " was completed", " was constructed", " was released", " was born", " was published", " was established", " was created", " was formed", "built the", "built in", "built from", "founded in", "opened in", "completed in", "released in", "published in", "born in" });
+                const pat_found = util.containsAnyCi(cand, &.{ " is a ", " is an ", " is the ", " been the ", " are a ", " are an ", " are the ", " were a ", " were the ", " been a ", " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for", " was built", " was founded", " was opened", " was completed", " was constructed", " was released", " was born", " was published", " was established", " was created", " was formed", "built the", "built in", "built from", "founded in", "opened in", "completed in", "released in", "published in", "born in" });
                 var strong_pat_found = false;
                 if (util.containsAnyCi(cand, &.{ " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for" })) strong_pat_found = true;
                 var causal_found = false;
@@ -733,10 +773,12 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         }
                     }
                     if (!want_fav and util.containsAnyCi(cand, &.{ "favourites to win", "favorites to win", "expected to win", "hoping to win", "aims to win", "aim to win" })) reach_neg = true;
-                    for (terms) |t| {
-                        if (t.len == 4 and util.allDigits(t) and (std.mem.startsWith(u8, t, "19") or std.mem.startsWith(u8, t, "20"))) {
-                            if (util.containsCi(cand, "previously")) reach_neg = true;
-                            if (!util.containsCi(cand, t) and !util.containsAnyCi(cand, &.{ "final", "title", "champion" }) and !util.containsCi(cand, " won ") and !util.containsCi(cand, " won.")) reach_neg = true;
+                    if (has_won) {
+                        for (terms) |t| {
+                            if (t.len == 4 and util.allDigits(t) and (std.mem.startsWith(u8, t, "19") or std.mem.startsWith(u8, t, "20"))) {
+                                if (util.containsCi(cand, "previously")) reach_neg = true;
+                                if (!util.containsCi(cand, t) and !util.containsAnyCi(cand, &.{ "final", "title", "champion" }) and !util.containsCi(cand, " won ") and !util.containsCi(cand, " won.")) reach_neg = true;
+                            }
                         }
                     }
                 }
