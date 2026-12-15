@@ -4,13 +4,20 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 ### Added
 
-- Unversioned docs queries with stale or older official pages probe the `latest` and `master` URL forms and front the first fetched page that answers.
+- Unversioned docs queries with stale or older official pages probe the versionless URL form plus the `latest`, `stable` & `master` forms and front the first fetched page that answers.
 
 ### Changed
 
 - X fetches mark note tweets ending mid-word with `… [truncated]`.
+- Release and source builds use `-O ReleaseSafe` with runtime safety checks on, so malformed web content panics during the run.
+- `require()` of the npm launcher exports its helpers with no side effects; direct runs execute the binary.
+- `near me` and `nearby` searches print results with no answer block.
+- A relaxed-pass docs answer prints without the official-host match.
+- One-term queries print a high-scoring answer (over 6.0) with no definitional pattern.
 
 ### Fixed
 
@@ -25,10 +32,29 @@ All notable changes to this project will be documented in this file. We follow [
 - Aim-framed meta sentences (`the aim of this study`, `we aimed to`, `systematically review the current evidence`) and `Dive into` starters do not answer. How-to intros promising `easy ways to` or `many ways to` do not answer.
 - Two-term `originate` and `origin` asks pass the last-term gate on a strong-pattern sentence hitting the first term.
 - Scoring adds 1.5 for a sentence starting with the last query term; `Because` joins the demoted sentence starters.
-- Answer scoring subtracts 3.0 for each missing term among the query's last two terms of four letters or more (1.5 when the sentence carries a digit). Fragments with no auxiliary, pattern, or causal marker and three or more commas or a trailing year lose 4.0.
+- Answer scoring subtracts 3.0 for each missing term among the query's last two terms of four letters or more (1.5 when the sentence carries a digit). Fragments with no auxiliary, pattern, or causal marker and three or more commas, a trailing year, or a today-style opening lose 4.0. Shape words sit out the tail count.
 - Typo queries can answer: distinct-term checks accept fuzzy hits & a first-term hit satisfies the last-term gate.
 - Verbose queries keep their tail terms: contraction fillers (`I'm`, `I've`) are stopwords & `as a result of` and `results in` count as causal.
 - Docs answers skip source-view (`/src/*.html`) pages; with a pinned version in the query, the first pass skips pages carrying a different version segment. `legacy.` hosts lose ecosystem inference and score a quarter in docs ranking.
+- `figcaption` content drops from extracted page text.
+- Answer splitting drops bracketed citation groups after a period (`.[1]`).
+- Official-host checks match at a host boundary; substring lookalikes (`notziglang.org`) fail.
+- Any `docs` host label counts in docs detection (`en.docs.example.com`).
+- Ecosystem inference counts titles naming the ecosystem; regional hosts with two-letter suffixes score a quarter.
+- The official-host score boost needs a docs URL or a topical hit in the title or URL.
+- Hit bars count content terms; shape words (`explain`, `overview`, `evidence`) sit the count out.
+- Fetched-page scoring adds up to 1.5 from query terms of three letters or more present in the result title.
+- Docs llms answers on three-or-more-term queries need hits on all but one term.
+- Meta phrases (`learn more about`, `we reviewed`, `today's article`) and call-to-action starters (`Find the`, `Order now`, `Get the app`) do not answer.
+- Pronoun-led sentences with no query-term hit in the first 40 characters, `this process`-style generics outside the query, missing-space sentence joins & date-led fragments do not answer. Non-ASCII queries reject candidates with no term hit.
+- `are a`, `were the` & `been a` count as definitional patterns.
+- The `who won` year rule fires with a win token in the sentence; sentences lacking one skip it.
+- With three or more distinctive terms, answers fail the gate when both final terms miss (shape words excluded).
+- Digit asks add 2.0 when a digit sits within two tokens of a query term.
+- A shape-word last term (`explain`, `evidence`) passes the last-term gate at the hit bar.
+- `install.ps1` failed every checksum check: a single-match pipeline returned a scalar string & `[0]` took the hash's first character. The match wraps in `@(...)`.
+- PDF text extraction hung forever on `/Name` tokens inside CMap sections: the tokenizer did not consume `/`, looping in place.
+- `sharedLongTokens` returned 0 on every call (its duplicate scan matched the token being counted first), so no second corroborating answer sentence printed.
 
 ## [0.4.0] - 2026-12-15
 
@@ -154,7 +180,8 @@ All notable changes to this project will be documented in this file. We follow [
 
 - Packaging in `.github/workflows/release.yml` uses `zip -qr` for Windows targets.
 
-[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/QexleOSS/qany/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/QexleOSS/qany/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/QexleOSS/qany/compare/v0.2.0...v0.3.1
 [0.2.0]: https://github.com/QexleOSS/qany/compare/v0.1.1...v0.2.0
