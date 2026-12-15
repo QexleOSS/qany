@@ -22,9 +22,13 @@ All notable changes to this project will be documented in this file. We follow [
 - Comment lines join across a slash break and `//` markers strip before scoring, so commented text can answer.
 - Answer tails taken from the last line start with a capital, a digit, or a quote.
 - Term hits touching a dot count at most twice per sentence, the second within the first 40 characters. Long terms lose the four-letter prefix fallback; five letters is the shortest prefix.
-- Aim-framed meta sentences (`the aim of this study`, `we aimed to`, `systematically review the current evidence`) and `Dive into` starters do not answer.
+- Aim-framed meta sentences (`the aim of this study`, `we aimed to`, `systematically review the current evidence`) and `Dive into` starters do not answer. How-to intros promising `easy ways to` or `many ways to` do not answer.
 - Two-term `originate` and `origin` asks pass the last-term gate on a strong-pattern sentence hitting the first term.
 - Scoring adds 1.5 for a sentence starting with the last query term; `Because` joins the demoted sentence starters.
+- Answer scoring subtracts 3.0 for each missing term among the query's last two terms of four letters or more (1.5 when the sentence carries a digit). Fragments with no auxiliary, pattern, or causal marker and three or more commas or a trailing year lose 4.0.
+- Typo queries can answer: distinct-term checks accept fuzzy hits & a first-term hit satisfies the last-term gate.
+- Verbose queries keep their tail terms: contraction fillers (`I'm`, `I've`) are stopwords & `as a result of` and `results in` count as causal.
+- Docs answers skip source-view (`/src/*.html`) pages; with a pinned version in the query, the first pass skips pages carrying a different version segment. `legacy.` hosts lose ecosystem inference and score a quarter in docs ranking.
 
 ## [0.4.0] - 2026-12-15
 
