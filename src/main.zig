@@ -113,10 +113,18 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         _ = try searchSrc("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={s}&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json", enc_wiki, sources.parseWiki, &results);
     }
     const terms = if (query.len > 60) (extract.shortQueryTerms(query) catch try extract.queryTerms(query)) else try extract.queryTerms(query);
+    const content_terms: usize = blk: {
+        var c: usize = 0;
+        for (terms) |t| {
+            if (!extract.isShapeWord(t)) c += 1;
+        }
+        break :blk c;
+    };
     const need_digit = extract.queryNeedsDigit(query);
+    const local_query = mode == .search and (util.containsCi(query, "near me") or util.containsCi(query, "nearby"));
     const current_val = extract.maxYearIn(query) == 0 and (util.containsCi(query, "population") or util.containsCi(query, "price") or util.containsCi(query, "cost") or util.containsCi(query, "today") or util.containsCi(query, "current") or util.containsCi(query, "latest"));
     const min_hits: usize = blk: {
-        const base: usize = if (terms.len < 2) 1 else @max(2, (terms.len + 1) / 2);
+        const base: usize = if (content_terms < 2) 1 else @max(2, (content_terms + 1) / 2);
         const last_intent = terms.len > 0 and util.anyInList(terms[terms.len - 1 ..], &.{ "example", "examples", "syntax", "definition", "meaning", "code" });
         break :blk if ((need_digit or last_intent) and base > 2) base - 1 else base;
     };
@@ -334,7 +342,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     var seen_hosts: List([]const u8) = .empty;
     var fetched: usize = 0;
     const is_research = mode == .research;
-    const eff_min_hits: usize = if (is_research and terms.len >= 2) @max(2, min_hits / 2) else if (is_research) @max(1, min_hits / 2) else min_hits;
+    const eff_min_hits: usize = if (is_research and content_terms >= 2) @max(2, min_hits / 2) else if (is_research) @max(1, min_hits / 2) else min_hits;
     const fetch_cap: usize = if (is_research) 10 else 3;
     const host_cap: usize = if (is_research) 1 else 2;
     const pool = @min(results.items.len, if (is_research) @as(usize, 20) else @as(usize, 8));
