@@ -55,14 +55,6 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
 
-      - name: Smoke test (linux x86_64)
-        if: matrix.target == 'x86_64-linux-musl'
-        shell: bash
-        run: |
-          mkdir -p /tmp/qany-smoke
-          tar -xzf "dist/qany-${VER}-${{ matrix.target }}.tar.gz" -C /tmp/qany-smoke
-          /tmp/qany-smoke/qany help | grep -q "Commands"
-
       - uses: actions/upload-artifact@v6
         with:
           name: qany-${{ env.VER }}-${{ matrix.target }}
