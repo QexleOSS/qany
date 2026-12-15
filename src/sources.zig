@@ -316,12 +316,12 @@ pub fn citeUrl(inner: []const u8) ?[]const u8 {
 }
 
 pub fn parseBrave(body: []const u8, results: *List(util.Res)) !void {
+    const Cand = struct { go_url: []const u8, title: []const u8, inner: []const u8, a_end: usize };
+    var cands: List(Cand) = .empty;
     var pos: usize = 0;
-    var added: usize = 0;
-    var rank: usize = 0;
     while (util.indexOfCi(body, "/go/v1/", pos)) |m| {
         pos = m + 7;
-        if (added >= 6) break;
+        if (cands.items.len >= 6) break;
         const tok_end = std.mem.indexOfScalar(u8, body[m..], '"') orelse continue;
         const go_url = try std.fmt.allocPrint(util.g_alloc, "https://search.brave.com{s}", .{body[m..][0..tok_end]});
         const a_start = util.lastIndexOf(body, "<a ", m) orelse continue;
@@ -337,12 +337,19 @@ pub fn parseBrave(body: []const u8, results: *List(util.Res)) !void {
             }
         }
         if (title.len == 0) continue;
-        const url = fetch.resolveRedirect(go_url) orelse citeUrl(inner) orelse go_url;
-        const seg_end = @min(body.len, a_end + 1600);
-        const snippet = try cleanSnippet(body[a_end + 4 .. seg_end]);
-        try addResult(results, title, url, snippet, 1.0, rank);
-        rank += 1;
-        added += 1;
+        try cands.append(util.g_alloc, .{ .go_url = go_url, .title = title, .inner = inner, .a_end = a_end });
+    }
+    if (cands.items.len == 0) return;
+    const slots = try util.g_alloc.alloc(fetch.ParallelSlot, 6);
+    for (cands.items, 0..) |c, i| slots[i] = .{ .url = c.go_url, .kind = .redirect };
+    fetch.fetchMany(slots[0..cands.items.len]);
+    fetch.waitMany(slots[0..cands.items.len]);
+    for (cands.items, 0..) |c, rank| {
+        const resolved: ?[]const u8 = if (fetch.slotDone(&slots[rank])) slots[rank].location else null;
+        const url = resolved orelse citeUrl(c.inner) orelse c.go_url;
+        const seg_end = @min(body.len, c.a_end + 1600);
+        const snippet = try cleanSnippet(body[c.a_end + 4 .. seg_end]);
+        try addResult(results, c.title, url, snippet, 1.0, rank);
     }
 }
 
