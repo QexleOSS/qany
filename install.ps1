@@ -1,4 +1,3 @@
-
 $ErrorActionPreference = 'Stop'
 
 $Repo = if ($env:QANY_REPO) { $env:QANY_REPO } else { 'QexleOSS/qany' }
@@ -28,7 +27,7 @@ try {
 
     try {
         $sums = (Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$version/checksums.txt").Content
-        $line = ($sums -split "`n" | Where-Object { $_ -match [regex]::Escape($asset) + '\s*$' })[0]
+        $line = @($sums -split "`n" | Where-Object { $_ -match [regex]::Escape($asset) + '\s*$' })[0]
         if ($line) {
             $expected = ($line -split '\s+')[0].Trim()
             $actual = (Get-FileHash (Join-Path $tmp $asset) -Algorithm SHA256).Hash.ToLower()
