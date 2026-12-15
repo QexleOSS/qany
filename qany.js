@@ -78,15 +78,19 @@ async function ensureBinary() {
   }
 }
 
-(async () => {
-  const bin = await ensureBinary();
-  const r = spawnSync(bin, process.argv.slice(2), { stdio: "inherit" });
-  if (r.error) {
-    console.error(`qany: failed to run ${bin}: ${r.error.message}`);
+module.exports = { target, download, ensureBinary };
+
+if (require.main === module) {
+  (async () => {
+    const bin = await ensureBinary();
+    const r = spawnSync(bin, process.argv.slice(2), { stdio: "inherit" });
+    if (r.error) {
+      console.error(`qany: failed to run ${bin}: ${r.error.message}`);
+      process.exit(1);
+    }
+    process.exit(r.status ?? 1);
+  })().catch((e) => {
+    console.error(`qany: ${e.message}`);
     process.exit(1);
-  }
-  process.exit(r.status ?? 1);
-})().catch((e) => {
-  console.error(`qany: ${e.message}`);
-  process.exit(1);
-});
+  });
+}
