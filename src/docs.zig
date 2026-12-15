@@ -43,16 +43,25 @@ pub fn inferEcoHost(results: *List(util.Res), name: []const u8) ?[]const u8 {
     for (results.items) |r| {
         var h = util.hostOf(r.url);
         const first_lab = h[0..(std.mem.indexOfScalar(u8, h, '.') orelse h.len)];
-        if (!hostHasEcoName(h, name) or isLocalizedFirstLabel(h) or isCommunityHost(h) or util.eqlCi(first_lab, "legacy")) continue;
+        var title_has = false;
+        {
+            var ti: usize = 0;
+            while (util.nextTok(r.title, &ti)) |tk| {
+                if (util.eqlCi(tk.tok, name)) title_has = true;
+            }
+        }
+        if (!(hostHasEcoName(h, name) or title_has) or isLocalizedFirstLabel(h) or isCommunityHost(h) or util.eqlCi(first_lab, "legacy")) continue;
         if (util.startsWithCi(h, "www.")) h = h[4..];
         var total: f32 = 0;
         for (results.items) |r2| {
             var h2 = util.hostOf(r2.url);
             if (util.startsWithCi(h2, "www.")) h2 = h2[4..];
             if (!util.eqlCi(h2, h)) continue;
-            const docsish = util.startsWithCi(h2, "docs.") or util.indexOfCi(r2.url, "/docs/", 0) != null or util.indexOfCi(r2.url, "/documentation/", 0) != null;
+            const docsish = isDocsishUrl(r2.url);
             total += if (docsish) r2.score * 3.0 else r2.score;
         }
+        const last_dot = std.mem.lastIndexOfScalar(u8, h, '.') orelse h.len;
+        if (std.mem.count(u8, h, ".") >= 2 and h.len - last_dot - 1 == 2) total *= 0.25;
         if (total > best_score) {
             best_score = total;
             best_host = h;
