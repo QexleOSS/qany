@@ -300,10 +300,11 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                 var counted_pos: [16]usize = undefined;
                 var counted_n: usize = 0;
                 var hit_pos: [16]usize = @splat(std.math.maxInt(usize));
+                var chain_counted: usize = 0;
                 for (terms, 0..) |t, ti| {
                     var hp = termHit(cand, t);
                     if (hp == null and t.len >= 3) {
-                        for ([_]usize{ t.len, @min(6, t.len), if (t.len > 5) @as(usize, 5) else t.len, if (t.len > 6) @as(usize, 4) else t.len }) |plen| {
+                        for ([_]usize{ t.len, @min(6, t.len), if (t.len > 5) @as(usize, 5) else t.len, if (t.len > 6) @as(usize, 5) else t.len }) |plen| {
                             if (hp != null) break;
                             if (plen == 0) continue;
                             var pos2: usize = 0;
@@ -353,6 +354,20 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                             cur = termHitFrom(cand, t, curp + 1);
                         }
                         hp = cur;
+                    }
+                    if (hp) |p| {
+                        var wend2 = p;
+                        while (wend2 < cand.len and util.isAlnum(cand[wend2])) wend2 += 1;
+                        const in_chain = (p > 0 and cand[p - 1] == '.') or (wend2 < cand.len and cand[wend2] == '.');
+                        if (in_chain) {
+                            if (chain_counted == 0) {
+                                chain_counted = 1;
+                            } else if (p < 40 and chain_counted < 2) {
+                                chain_counted = 2;
+                            } else {
+                                hp = null;
+                            }
+                        }
                     }
                     if (hp) |p| {
                         var pp = p;
