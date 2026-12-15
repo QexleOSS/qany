@@ -49,6 +49,14 @@ pub fn segAfter(url: []const u8, marker: []const u8) ?[]const u8 {
     }
     return null;
 }
+fn getBodyRetry(url: []const u8, tries: usize) ?[]const u8 {
+    var n: usize = 0;
+    while (n < tries) : (n += 1) {
+        if (fetch.getBody(url)) |b| return b;
+        if (n + 1 < tries) std.Io.sleep(util.g_client.io, .{ .nanoseconds = 500_000_000 }, .awake) catch {};
+    }
+    return null;
+}
 pub fn redditFetch(url: []const u8) ?[]const u8 {
     const h = util.hostOf(url);
     if (!util.containsCi(h, "reddit.com") and !util.eqlCi(h, "redd.it")) return null;
@@ -57,7 +65,7 @@ pub fn redditFetch(url: []const u8) ?[]const u8 {
         break :blk if (util.eqlCi(h, "redd.it") and segs.len > 0) segs[0] else null;
     }) orelse return null;
     const api = std.fmt.allocPrint(util.g_alloc, "https://arctic-shift.photon-reddit.com/api/posts/ids?ids={s}&fields=id,title,selftext,author,subreddit,num_comments", .{id}) catch return null;
-    const pf_body = fetch.getBody(api) orelse return null;
+    const pf_body = getBodyRetry(api, 3) orelse return null;
     const title = util.jsonField(pf_body, "title") orelse return null;
     var out: List(u8) = .empty;
     out.appendSlice(util.g_alloc, "# ") catch return null;
@@ -76,8 +84,19 @@ pub fn redditFetch(url: []const u8) ?[]const u8 {
         }
     }
     const tree_url = std.fmt.allocPrint(util.g_alloc, "https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=t3_{s}&limit=500", .{id}) catch return out.items;
-    if ((fetch.get(tree_url) catch null)) |cf| {
-        if (fetch.statusOk(cf.status)) {
+    var cf_opt: ?fetch.Fetched = null;
+    var tn: usize = 0;
+    while (tn < 2) : (tn += 1) {
+        if ((fetch.get(tree_url) catch null)) |cf| {
+            if (fetch.statusOk(cf.status)) {
+                cf_opt = cf;
+                break;
+            }
+        }
+        if (tn + 1 < 2) std.Io.sleep(util.g_client.io, .{ .nanoseconds = 500_000_000 }, .awake) catch {};
+    }
+    if (cf_opt) |cf| {
+        {
             var comments: List(u8) = .empty;
             var pos: usize = 0;
             var cauthor: []const u8 = "";
