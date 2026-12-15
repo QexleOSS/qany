@@ -335,7 +335,6 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     var best: ?extract.Sent = null;
     var second: ?extract.Sent = null;
     var per_source: List(extract.Sent) = .empty;
-    var best_from_relaxed = false;
     for (0..2) |pass| {
         if (pass == 1 and (best != null or mode != .docs or eco_stale)) break;
         const docs_relaxed = pass == 1;
@@ -343,8 +342,8 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             const ridx = doc_res_idx.items[di];
             if (mode == .docs and !eco_stale and !docs_relaxed) {
                 const src_url = results.items[ridx].url;
-                const eco_ok = if (eco) |e| docsmod.ecoHostOk(util.hostOf(src_url), e) else false;
-                if (!eco_ok and !docsmod.isDocsishUrl(src_url)) continue;
+                const allowed = if (eco) |e| docsmod.ecoHostOk(util.hostOf(src_url), e) else docsmod.isDocsishUrl(src_url);
+                if (!allowed) continue;
             }
             const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
             const bonus = rank_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
@@ -368,7 +367,6 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                         if (doc_res_idx.items[old.doc] != ridx) second = old;
                     }
                     best = s;
-                    if (docs_relaxed) best_from_relaxed = true;
                 } else if (second == null or (ridx != doc_res_idx.items[best.?.doc] and s.score > second.?.score)) {
                     second = s;
                 }
@@ -399,9 +397,14 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             if (shown_ev > 0) try out.writer.print("\n", .{});
         }
     } else if (best) |b| {
-        const docs_ok = mode != .docs or eco == null or eco_stale or best_from_relaxed or docsmod.isDocsishUrl(results.items[doc_res_idx.items[b.doc]].url) or docsmod.ecoHostOk(util.hostOf(results.items[doc_res_idx.items[b.doc]].url), eco.?);
+        const docs_ok = blk: {
+            if (mode != .docs or eco_stale) break :blk true;
+            const src_url = results.items[doc_res_idx.items[b.doc]].url;
+            if (eco) |e| break :blk docsmod.ecoHostOk(util.hostOf(src_url), e);
+            break :blk docsmod.isDocsishUrl(src_url);
+        };
         const hits_ok = b.hits >= min_hits or (terms.len == 2 and b.hits == 1 and b.pat) or (b.hits >= 1 and b.hits + 1 >= min_hits and min_hits <= 2 and b.spat) or (why_how and b.hits >= 1 and b.pat) or b.tail or b.won;
-        if (terms.len > 1 and b.score > 4.0 and hits_ok and docs_ok) {
+        if ((terms.len > 1 or b.pat) and b.score > 4.0 and hits_ok and docs_ok) {
             var toks: List([]const u8) = .empty;
             try extract.salientTokens(b.text, terms, &toks);
             var support: usize = 0;
