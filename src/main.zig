@@ -64,6 +64,16 @@ fn searchSrc(comptime template: []const u8, arg: []const u8, parser: *const fn (
     const u = try std.fmt.allocPrint(util.g_alloc, template, .{arg});
     return getParse(u, parser, results);
 }
+const accept_extra: [1]std.http.Header = .{.{ .name = "Accept", .value = util.ACCEPT }};
+fn applyFetched(slot: *fetch.ParallelSlot, parser: *const fn ([]const u8, *List(util.Res)) anyerror!void, results: *List(util.Res)) u32 {
+    if (!fetch.slotDone(slot)) return 0;
+    const st = slot.status orelse return 0;
+    if (fetch.statusOk(st)) {
+        util.g_any_ok.store(true, .release);
+        parser(slot.body, results) catch {};
+    }
+    return @backingInt(st);
+}
 fn termMatchesUrlOrTitle(r: util.Res, terms: []const []const u8, skip: []const u8) bool {
     for (terms) |t| {
         if (t.len < 4 or util.eqlCi(t, skip)) continue;
@@ -74,35 +84,13 @@ fn termMatchesUrlOrTitle(r: util.Res, terms: []const []const u8, skip: []const u
 fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_name: ?[]const u8) !bool {
     var results: List(util.Res) = .empty;
     const enc = try util.percentEncode(query, false);
-    _ = try searchSrc("https://search.brave.com/search?q={s}&source=web", enc, sources.parseBrave, &results);
-    {
-        const before = results.items.len;
-        const lite_200 = try searchSrc("https://lite.duckduckgo.com/lite/?q={s}", enc, sources.parseDDG, &results) == 200;
-        if (lite_200 and results.items.len == before) {
-            _ = try searchSrc("https://html.duckduckgo.com/html/?q={s}", enc, sources.parseDDG, &results);
-        }
-        if (results.items.len == before or query.len > 60) {
-            const short_terms = extract.shortQueryTerms(query) catch &.{};
-            if (short_terms.len > 0) {
-                const short_q = std.mem.join(util.g_alloc, " ", short_terms) catch query;
-                if (!std.mem.eql(u8, short_q, query)) {
-                    const enc2 = util.percentEncode(short_q, false) catch query;
-                    const u_short = std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc2}) catch query;
-                    _ = getParse(u_short, sources.parseDDG, &results);
-                }
-            }
-        }
-    }
+    var docs_q_url: ?[]const u8 = null;
     if (mode == .docs and util.extractVersion(query) == null and !util.containsCi(query, "documentation")) {
         const dq = try std.mem.concat(util.g_alloc, u8, &.{ query, " documentation" });
         const enc_dq = try util.percentEncode(dq, false);
-        _ = try searchSrc("https://lite.duckduckgo.com/lite/?q={s}", enc_dq, sources.parseDDG, &results);
+        docs_q_url = try std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc_dq});
     }
-    _ = try searchSrc("https://search.marginalia.nu/search?query={s}", enc, sources.parseMargHtml, &results);
-    if (util.g_marg_explicit) {
-        const u = try std.fmt.allocPrint(util.g_alloc, "https://api2.marginalia-search.com/search?query={s}&count=10", .{enc});
-        _ = fetchParse(u, &.{ .{ .name = "API-Key", .value = util.g_marg_key }, .{ .name = "Accept", .value = "application/json" } }, sources.parseMarginalia, &results);
-    }
+    var wiki_url: ?[]const u8 = null;
     if (mode != .docs) {
         var wiki_q: []const u8 = query;
         if (query.len > 60) {
@@ -110,8 +98,92 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             if (st.len > 0) wiki_q = std.mem.join(util.g_alloc, " ", st[0..@min(st.len, 3)]) catch query;
         }
         const enc_wiki = try util.percentEncode(wiki_q, false);
-        _ = try searchSrc("https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={s}&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json", enc_wiki, sources.parseWiki, &results);
+        wiki_url = try std.fmt.allocPrint(util.g_alloc, "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={s}&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json", .{enc_wiki});
     }
+    var marg_api_url: ?[]const u8 = null;
+    var marg_api_extra: []const std.http.Header = &.{};
+    if (util.g_marg_explicit) {
+        marg_api_url = try std.fmt.allocPrint(util.g_alloc, "https://api2.marginalia-search.com/search?query={s}&count=10", .{enc});
+        const arr = try util.g_alloc.alloc(std.http.Header, 2);
+        arr[0] = .{ .name = "API-Key", .value = util.g_marg_key };
+        arr[1] = .{ .name = "Accept", .value = "application/json" };
+        marg_api_extra = arr;
+    }
+    var short_url: ?[]const u8 = null;
+    if (query.len > 60) {
+        const st = extract.shortQueryTerms(query) catch &.{};
+        if (st.len > 0) {
+            const short_q = std.mem.join(util.g_alloc, " ", st) catch query;
+            if (!std.mem.eql(u8, short_q, query)) {
+                const enc2 = util.percentEncode(short_q, false) catch query;
+                short_url = std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc2}) catch query;
+            }
+        }
+    }
+    const slots = try util.g_alloc.alloc(fetch.ParallelSlot, 7);
+    var nslots: usize = 0;
+    const i_brave = nslots;
+    slots[nslots] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://search.brave.com/search?q={s}&source=web", .{enc}), .extra = &accept_extra };
+    nslots += 1;
+    const i_lite = nslots;
+    slots[nslots] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc}), .extra = &accept_extra };
+    nslots += 1;
+    var i_docsq: ?usize = null;
+    if (docs_q_url) |u| {
+        i_docsq = nslots;
+        slots[nslots] = .{ .url = u, .extra = &accept_extra };
+        nslots += 1;
+    }
+    const i_marg = nslots;
+    slots[nslots] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://search.marginalia.nu/search?query={s}", .{enc}), .extra = &accept_extra };
+    nslots += 1;
+    var i_margapi: ?usize = null;
+    if (marg_api_url) |u| {
+        i_margapi = nslots;
+        slots[nslots] = .{ .url = u, .extra = marg_api_extra };
+        nslots += 1;
+    }
+    var i_wiki: ?usize = null;
+    if (wiki_url) |u| {
+        i_wiki = nslots;
+        slots[nslots] = .{ .url = u, .extra = &accept_extra };
+        nslots += 1;
+    }
+    var i_short: ?usize = null;
+    if (short_url) |u| {
+        i_short = nslots;
+        slots[nslots] = .{ .url = u, .extra = &accept_extra };
+        nslots += 1;
+    }
+    fetch.fetchMany(slots[0..nslots]);
+    fetch.waitMany(slots[0..nslots]);
+    _ = applyFetched(&slots[i_brave], sources.parseBrave, &results);
+    {
+        const before = results.items.len;
+        const lite_200 = applyFetched(&slots[i_lite], sources.parseDDG, &results) == 200;
+        if (lite_200 and results.items.len == before) {
+            _ = try searchSrc("https://html.duckduckgo.com/html/?q={s}", enc, sources.parseDDG, &results);
+        }
+        if (results.items.len == before or query.len > 60) {
+            if (i_short) |i| {
+                _ = applyFetched(&slots[i], sources.parseDDG, &results);
+            } else {
+                const short_terms = extract.shortQueryTerms(query) catch &.{};
+                if (short_terms.len > 0) {
+                    const short_q = std.mem.join(util.g_alloc, " ", short_terms) catch query;
+                    if (!std.mem.eql(u8, short_q, query)) {
+                        const enc2 = util.percentEncode(short_q, false) catch query;
+                        const u_short = std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{enc2}) catch query;
+                        _ = getParse(u_short, sources.parseDDG, &results);
+                    }
+                }
+            }
+        }
+    }
+    if (i_docsq) |i| _ = applyFetched(&slots[i], sources.parseDDG, &results);
+    _ = applyFetched(&slots[i_marg], sources.parseMargHtml, &results);
+    if (i_margapi) |i| _ = applyFetched(&slots[i], sources.parseMarginalia, &results);
+    if (i_wiki) |i| _ = applyFetched(&slots[i], sources.parseWiki, &results);
     const terms = if (query.len > 60) (extract.shortQueryTerms(query) catch try extract.queryTerms(query)) else try extract.queryTerms(query);
     const content_terms: usize = blk: {
         var c: usize = 0;
@@ -349,18 +421,43 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     const fetch_cap: usize = if (is_research) 10 else 3;
     const host_cap: usize = if (is_research) 1 else 2;
     const pool = @min(results.items.len, if (is_research) @as(usize, 20) else @as(usize, 8));
+    const page_slots = try util.g_alloc.alloc(fetch.ParallelSlot, 10);
+    var do_fetch: [20]bool = @splat(false);
+    var slot_of_idx: [20]usize = @splat(0);
+    var npage_slots: usize = 0;
     for (results.items[0..pool], 0..) |r, idx| {
         const h = util.hostOf(r.url);
         var same_host: usize = 0;
         for (seen_hosts.items) |sh| {
             if (util.eqlCi(sh, h)) same_host += 1;
         }
-        var page_text: ?[]const u8 = null;
         if (fetched < fetch_cap and same_host < host_cap) {
             try seen_hosts.append(util.g_alloc, h);
             fetched += 1;
-            if (fetchPageArchive(r.url, false)) |p| {
-                if (p.text.len > 20) page_text = p.text;
+            do_fetch[idx] = true;
+            slot_of_idx[idx] = npage_slots;
+            page_slots[npage_slots] = .{ .url = r.url, .extra = &accept_extra };
+            npage_slots += 1;
+        }
+    }
+    fetch.fetchMany(page_slots[0..npage_slots]);
+    fetch.waitMany(page_slots[0..npage_slots]);
+    for (results.items[0..pool], 0..) |r, idx| {
+        var page_text: ?[]const u8 = null;
+        if (do_fetch[idx]) {
+            const slot = &page_slots[slot_of_idx[idx]];
+            if (fetch.slotDone(slot)) {
+                if (slot.status) |st| {
+                    util.g_last_fetch_status = @backingInt(st);
+                    if (fetch.statusOk(st)) {
+                        util.g_any_ok.store(true, .release);
+                        if (slot.body.len > 0) {
+                            if (pageFromBody(slot.body)) |p| {
+                                if (p.text.len > 20) page_text = p.text;
+                            }
+                        }
+                    }
+                }
             }
         }
         if (page_text) |t| {
