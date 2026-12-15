@@ -1660,11 +1660,12 @@ yarn global add @qexle/qany"
               <span class="step-num">3</span>
               <h3>Or build from source</h3>
               <div class="code-block">
-                <pre>zig build-exe -O ReleaseFast main.zig -femit-bin=qany</pre>
+                <pre>
+zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany</pre>
                 <button
                   type="button"
                   class="copy-btn"
-                  data-copy="zig build-exe -O ReleaseFast main.zig -femit-bin=qany"
+                  data-copy="zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany"
                   aria-label="Copy build command"
                   title="Copy build command"
                 >

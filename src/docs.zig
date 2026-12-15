@@ -1,0 +1,131 @@
+const std = @import("std");
+const List = std.ArrayList;
+const util = @import("util.zig");
+
+pub const loc_codes = [_][]const u8{ "ko", "de", "es", "fr", "ja", "ru", "it", "ar", "hi", "pt", "pt-br", "zh-cn", "zh-tw", "zh-hans", "zh-hant" };
+pub fn isLocalizedFirstLabel(host: []const u8) bool {
+    const dot = std.mem.indexOfScalar(u8, host, '.') orelse return false;
+    return util.inList(&loc_codes, host[0..dot]);
+}
+pub fn isCommunityHost(host: []const u8) bool {
+    return util.startsWithAnyCi(host, &.{ "users.", "forum.", "community.", "discuss.", "blog." });
+}
+pub fn ecoHostOk(host: []const u8, eco: []const u8) bool {
+    return util.containsCi(host, eco) and !isLocalizedSubdomain(host, eco) and !isCommunityHost(host);
+}
+pub fn isDocsishUrl(url: []const u8) bool {
+    return util.startsWithCi(util.hostOf(url), "docs.") or util.indexOfCi(url, "/docs/", 0) != null or util.indexOfCi(url, "/documentation/", 0) != null;
+}
+pub fn hostHasEcoName(host: []const u8, name: []const u8) bool {
+    var it = std.mem.splitScalar(u8, host, '.');
+    while (it.next()) |lab| {
+        if (lab.len < name.len or !util.eqlCi(lab[0..name.len], name)) continue;
+        var rem = lab[name.len..];
+        while (rem.len > 0 and (rem[0] == '-' or rem[0] == '_')) rem = rem[1..];
+        if (rem.len == 0 or util.eqlCi(rem, "lang") or util.eqlCi(rem, "js")) return true;
+    }
+    return false;
+}
+pub fn inferEcoHost(results: *List(util.Res), name: []const u8) ?[]const u8 {
+    if (name.len < 2) return null;
+    var best_host: ?[]const u8 = null;
+    var best_score: f32 = 0;
+    for (results.items) |r| {
+        var h = util.hostOf(r.url);
+        if (!hostHasEcoName(h, name) or isLocalizedFirstLabel(h) or isCommunityHost(h)) continue;
+        if (util.startsWithCi(h, "www.")) h = h[4..];
+        var total: f32 = 0;
+        for (results.items) |r2| {
+            var h2 = util.hostOf(r2.url);
+            if (util.startsWithCi(h2, "www.")) h2 = h2[4..];
+            if (!util.eqlCi(h2, h)) continue;
+            const docsish = util.startsWithCi(h2, "docs.") or util.indexOfCi(r2.url, "/docs/", 0) != null or util.indexOfCi(r2.url, "/documentation/", 0) != null;
+            total += if (docsish) r2.score * 3.0 else r2.score;
+        }
+        if (total > best_score) {
+            best_score = total;
+            best_host = h;
+        }
+    }
+    return best_host;
+}
+pub fn knownEcoHost(name0: []const u8) ?[]const u8 {
+    var name = name0;
+    if (name.len > 3 and (std.mem.endsWith(u8, name, ".js") or std.mem.endsWith(u8, name, ".ts"))) name = name[0 .. name.len - 3];
+    const table = [_][2][]const u8{
+        .{ "zig", "ziglang.org" },            .{ "go", "pkg.go.dev" },            .{ "golang", "pkg.go.dev" },
+        .{ "rust", "docs.rs" },               .{ "python", "docs.python.org" },   .{ "typescript", "typescriptlang.org" },
+        .{ "deno", "docs.deno.com" },         .{ "bun", "bun.sh" },               .{ "php", "php.net" },
+        .{ "java", "dev.java" },              .{ "kotlin", "kotlinlang.org" },    .{ "scala", "scala-lang.org" },
+        .{ "swift", "developer.apple.com" },  .{ "julia", "docs.julialang.org" }, .{ "lua", "lua.org" },
+        .{ "perl", "perldoc.perl.org" },      .{ "ruby", "docs.ruby-lang.org" },  .{ "node", "nodejs.org" },
+        .{ "nodejs", "nodejs.org" },          .{ "react", "react.dev" },          .{ "dotnet", "learn.microsoft.com" },
+        .{ "csharp", "learn.microsoft.com" },
+    };
+    for (table) |e| {
+        if (util.eqlCi(name, e[0])) return e[1];
+    }
+    return null;
+}
+pub fn hasVersionSegment(url: []const u8) bool {
+    var it = std.mem.splitScalar(u8, url, '/');
+    while (it.next()) |seg| {
+        const s = util.trim(seg);
+        var j: usize = 0;
+        if (s.len > 0 and (s[0] == 'v' or s[0] == 'V')) j = 1;
+        var digits_before = false;
+        var k = j;
+        while (k < s.len and s[k] >= '0' and s[k] <= '9') {
+            digits_before = true;
+            k += 1;
+        }
+        if (digits_before and k < s.len and s[k] == '.' and k + 1 < s.len and s[k + 1] >= '0' and s[k + 1] <= '9') return true;
+    }
+    return false;
+}
+pub fn urlHasVersion(url: []const u8, v: []const u8) bool {
+    const needles = [_][]const u8{ "/{s}/", "/v{s}/", "@{s}", "-{s}/", "-{s}-", "/{s}?", "/{s}#", "/{s}.", "-{s}." };
+    for (needles) |tpl| {
+        const cut = std.mem.indexOf(u8, tpl, "{s}") orelse continue;
+        const n = std.fmt.allocPrint(util.g_alloc, "{s}{s}{s}", .{ tpl[0..cut], v, tpl[cut + 3 ..] }) catch continue;
+        if (util.containsCi(url, n)) return true;
+    }
+    if (std.mem.endsWith(u8, url, v)) {
+        const p = url.len - v.len;
+        if (p == 0 or url[p - 1] == '/' or url[p - 1] == 'v' or url[p - 1] == '-' or url[p - 1] == '@') return true;
+    }
+    return false;
+}
+pub fn isLocalizedSubdomain(host: []const u8, eco: []const u8) bool {
+    if (host.len <= eco.len + 1 or !std.mem.endsWith(u8, host, eco) or host[host.len - eco.len - 1] != '.') return false;
+    return util.inList(&loc_codes, host[0 .. host.len - eco.len - 1]);
+}
+pub fn adjustDocsScores(results: *List(util.Res), query: []const u8, eco: ?[]const u8) void {
+    const req_version = util.extractVersion(query);
+    for (results.items) |*r| {
+        const h = util.hostOf(r.url);
+        if (util.containsCi(h, "docs.") or util.startsWithCi(h, "docs") or util.indexOfCi(r.url, "/docs/", 0) != null or util.indexOfCi(r.url, "/documentation/", 0) != null) r.score *= 1.6;
+        if (req_version) |v| {
+            if (urlHasVersion(r.url, v)) {
+                r.score *= 3.0;
+            } else {
+                if (hasVersionSegment(r.url)) r.score *= 0.15;
+                if (util.containsCi(r.url, "/latest/") or util.containsCi(r.url, "/stable/")) r.score *= 0.4;
+            }
+        } else {
+            if (util.containsCi(r.url, "/latest/") or util.containsCi(r.url, "/stable/")) r.score *= 1.15;
+            if (hasVersionSegment(r.url)) r.score *= 0.15;
+        }
+        const pfx = blk: {
+            const after = util.urlNoScheme(r.url);
+            const slash = std.mem.indexOfScalar(u8, after, '/') orelse break :blk "";
+            break :blk after[slash + 1 ..];
+        };
+        const seg_end = std.mem.indexOfScalar(u8, pfx, '/') orelse pfx.len;
+        if (util.inList(&loc_codes, pfx[0..seg_end])) r.score *= 0.5;
+        if (eco) |e| {
+            if (isLocalizedSubdomain(h, e)) r.score *= 0.05;
+            if (util.containsCi(h, e)) r.score *= 4.0;
+        }
+    }
+}

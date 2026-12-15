@@ -38,13 +38,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sed -i "s/const BUILD_VERSION = \"dev\";/const BUILD_VERSION = \"${VER#v}\";/" main.zig
-          grep -n "BUILD_VERSION =" main.zig
+          sed -i "s/const BUILD_VERSION = \"dev\";/const BUILD_VERSION = \"${VER#v}\";/" src/util.zig
+          grep -n "BUILD_VERSION =" src/util.zig
           mkdir -p dist/stage
           BIN=qany
           [[ "$TARGET" == *windows* ]] && BIN=qany.exe
           zig build-exe -O ReleaseFast -fstrip -target "$TARGET" \
-            main.zig -femit-bin="dist/stage/$BIN"
+            src/main.zig -femit-bin="dist/stage/$BIN"
           cp README.md dist/stage/
           if [[ "$TARGET" == *windows* ]]; then
             (cd dist/stage && zip -qr "../qany-${VER}-${TARGET}.zip" .)

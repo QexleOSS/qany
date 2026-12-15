@@ -15,7 +15,7 @@ function target() {
   const arch = { x64: "x86_64", arm64: "aarch64" }[process.arch];
   if (!os || !arch) {
     throw new Error(
-      `no prebuilt binary for ${process.platform}/${process.arch}. Build from source: zig build-exe -O ReleaseFast main.zig -femit-bin=qany`,
+      `no prebuilt binary for ${process.platform}/${process.arch}. Build from source: zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany`,
     );
   }
   return `${arch}-${os}`;

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+### Changed
+
+- Source builds run `zig build-exe -O ReleaseFast src/main.zig` from a `src/` module layout. The binary and CLI stay unchanged.
+
 ### Fixed
 
 - Fetching a PDF printed its raw bytes. PDF URLs return extracted text (FlateDecode streams decoded through each font's ToUnicode map, `Tj`/`TJ` operators, cross-stream content). Other binary responses, with NUL bytes up front, fail with `could not fetch`.

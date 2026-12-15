@@ -11,7 +11,7 @@
 
 # qany
 
-Zero-dependency keyless web search & fetch in one Zig file (`main.zig`, stdlib only).
+Zero-dependency keyless web search & fetch in a single Zig binary (`src/main.zig` + sibling modules in `src/`, stdlib only).
 No API keys/accounts/cache files/config. 1 static binary for you to install.
 
 <p align="center">
@@ -36,8 +36,8 @@ npm i -g @qexle/qany        # or: bun i -g @qexle/qany
 Build from source instead (needs Zig 0.17.1):
 
 ```sh
-zig build-exe -O ReleaseFast main.zig -femit-bin=qany              # -> ./qany
-zig build-exe -O ReleaseFast -target x86_64-windows main.zig -femit-bin=qany.exe  # cross-compile
+zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany              # -> ./qany
+zig build-exe -O ReleaseFast -target x86_64-windows src/main.zig -femit-bin=qany.exe  # cross-compile
 ```
 
 ## Usage (nothing to memorize)
