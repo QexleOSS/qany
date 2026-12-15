@@ -902,7 +902,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         }
                     }
                 }
-                if (terms.len >= 5 and hits >= min_hits_req) last_term_ok = true;
+                if (hits >= min_hits_req and (terms.len >= 5 or (terms.len >= 3 and term_hit_flags[0]))) last_term_ok = true;
                 if (!last_term_ok and hits >= min_hits_req and terms.len > 0) {
                     const lt3 = terms[terms.len - 1];
                     if (util.inList(&.{ "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had" }, lt3)) last_term_ok = true;
@@ -935,7 +935,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         if (!isDistinctTerm(t)) continue;
                         distinct_total += 1;
                         _ = ti;
-                        if (termHit(cand, t) != null) distinct_hit += 1;
+                        if (termHit(cand, t) != null or fuzzyTermHit(cand, t) != null) distinct_hit += 1;
                     }
                     if (distinct_total >= 2 and distinct_hit == 0) distinct_ok = false;
                 }
