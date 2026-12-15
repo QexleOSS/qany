@@ -603,7 +603,7 @@ fn run(init: std.process.Init) !u8 {
         } else if (trimmed[0] == '-' and trimmed.len > 1 and (std.ascii.isAlphabetic(trimmed[1]) or (trimmed[1] == '-' and trimmed.len > 2 and std.ascii.isAlphabetic(trimmed[2])))) {
             try out.writer.print("qany: unknown option {s}\n{s}", .{ fw.word, usage });
             code = 2;
-        } else if (util.eqlCi(fw.word, "fetch") or util.eqlCi(fw.word, "get") or util.eqlCi(fw.word, "open")) blk: {
+        } else if (util.eqlCi(fw.word, "fetch") or util.eqlCi(fw.word, "get") or util.eqlCi(fw.word, "open")) {
             if (fw.rest.len == 0) {
                 try out.writer.print("qany: fetch needs a URL\n{s}", .{usage});
                 code = 2;
@@ -626,8 +626,8 @@ fn run(init: std.process.Init) !u8 {
                         code = 1;
                     }
                 } else {
-                    handled = false;
-                    break :blk;
+                    try out.writer.print("qany: fetch needs a URL\n{s}", .{usage});
+                    code = 2;
                 }
             }
         } else if (util.eqlCi(fw.word, "search")) {
