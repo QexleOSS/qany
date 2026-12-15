@@ -4,14 +4,17 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
 ### Added
 
 - Terminal output styling (bold headers/titles, dim hosts/URLs/citations) when stdout is a TTY; off when piped, with `NO_COLOR`, or with `TERM=dumb`, so piped output stays plain.
 
 ### Changed
 
-- Search sources, fetched result pages, and Brave redirects load in parallel. Completion polling tightens from 10 ms to 2 ms.
-- Large-page scanning speeds up: `indexOfCi` anchors on a needle byte, and sentence scoring skips zero-hit candidates early.
+- Search sources, fetched result pages & Brave redirects load in parallel. Completion polling tightens from 10 ms to 2 ms.
+- Parallel fetches share one HTTP client, so the TLS certificate bundle loads once per run. Docs `llms.txt`/`llms-full.txt` probes and the site-restricted docs search start during the main search fetch; unversioned-docs URL probes fetch in parallel & Brave parsing overlaps the other search sources. Output is unchanged.
+- Large-page scanning speeds up: `indexOfCi` anchors on a needle byte & sentence scoring skips zero-hit candidates early & `collapseWs` builds in a single pass.
 - The landing page demo widget is gone, replaced by a demo-unavailable note in the hero.
 
 ## [0.5.0] - 2026-12-15
@@ -190,7 +193,8 @@ All notable changes to this project will be documented in this file. We follow [
 
 - Packaging in `.github/workflows/release.yml` uses `zip -qr` for Windows targets.
 
-[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/QexleOSS/qany/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/QexleOSS/qany/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/QexleOSS/qany/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/QexleOSS/qany/compare/v0.2.0...v0.3.1
