@@ -375,7 +375,11 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 const src_url = results.items[ridx].url;
                 const allowed = if (eco) |e| docsmod.ecoHostOk(util.hostOf(src_url), e) else docsmod.isDocsishUrl(src_url);
                 if (!allowed) continue;
+                if (util.extractVersion(query)) |rv| {
+                    if (docsmod.urlVersionSegment(src_url) != null and !docsmod.urlHasVersion(src_url, rv)) continue;
+                }
             }
+            if (mode == .docs and util.containsCi(results.items[ridx].url, "/src/") and std.mem.endsWith(u8, results.items[ridx].url, ".html")) continue;
             const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
             const bonus = rank_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
             if (extract.bestSentences(text, terms, bonus, eff_min_hits, doc_is_snip.items[di], why_how, need_digit, recent_year, current_val, date_ask, max_ver_pool)) |s0| {
