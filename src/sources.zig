@@ -151,7 +151,12 @@ pub fn xFetch(url: []const u8) ?[]const u8 {
         }
     }
     out.appendSlice(util.g_alloc, text) catch return null;
-    out.append(util.g_alloc, '\n') catch return null;
+    const trimmed = util.trim(text);
+    if (std.mem.indexOf(u8, body, "\"note_tweet\"") != null and trimmed.len > 0 and util.isAlnum(trimmed[trimmed.len - 1])) {
+        out.appendSlice(util.g_alloc, "\n… [truncated]\n") catch return null;
+    } else {
+        out.append(util.g_alloc, '\n') catch return null;
+    }
     return if (util.trim(out.items).len > 0) out.items else null;
 }
 pub fn joinFrom(segs: []const []const u8, from: usize) []const u8 {
@@ -366,7 +371,7 @@ pub fn parseWiki(body: []const u8, results: *List(util.Res)) !void {
     for (hits.items, 0..) |h, rank| {
         const path = try util.percentEncode(h.title, true);
         const url = try std.fmt.allocPrint(util.g_alloc, "https://en.wikipedia.org/wiki/{s}", .{path});
-        const snippet = util.truncateWords(try util.collapseWs(h.extract), 280);
+        const snippet = util.truncateWords(try html.stripCitations(try util.collapseWs(h.extract)), 280);
         try addResult(results, h.title, url, snippet, 0.75, rank);
     }
 }
