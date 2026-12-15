@@ -209,7 +209,7 @@ pub fn pdfTokenizeCmap(s: []const u8) List(CmapTok) {
             continue;
         }
         while (i < s.len and !isPdfDelim(s[i])) i += 1;
-        if (i < s.len and isPdfDelim(s[i]) and !isPdfWs(s[i]) and s[i] != '/') i += 1;
+        if (i < s.len and isPdfDelim(s[i]) and !isPdfWs(s[i])) i += 1;
     }
     return out;
 }
