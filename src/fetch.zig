@@ -19,9 +19,9 @@ pub fn getBody(url: []const u8) ?[]const u8 {
 pub const FETCH_TIMEOUT_MS: u64 = 10_000;
 pub fn waitDone(done: *std.atomic.Value(bool)) bool {
     var waited: u64 = 0;
-    while (waited < FETCH_TIMEOUT_MS) : (waited += 10) {
+    while (waited < FETCH_TIMEOUT_MS) : (waited += 2) {
         if (done.load(.acquire)) return true;
-        std.Io.sleep(util.g_client.io, .{ .nanoseconds = 10_000_000 }, .awake) catch {};
+        std.Io.sleep(util.g_client.io, .{ .nanoseconds = 2_000_000 }, .awake) catch {};
     }
     return done.load(.acquire);
 }
@@ -98,4 +98,94 @@ pub fn resolveRedirect(url: []const u8) ?[]const u8 {
     }
     if (waitDone(&slot.done)) return slot.result;
     return null;
+}
+
+pub const ParallelSlot = struct {
+    url: []const u8 = "",
+    extra: []const std.http.Header = &.{},
+    kind: enum { fetch, redirect } = .fetch,
+    status: ?std.http.Status = null,
+    body: []const u8 = "",
+    location: ?[]const u8 = null,
+    done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+};
+
+fn parallelWorker(slot: *ParallelSlot) void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    const alloc = arena.allocator();
+    var client: std.http.Client = .{ .allocator = alloc, .io = util.g_client.io };
+    switch (slot.kind) {
+        .fetch => {
+            if (g_hook) |h| {
+                if (h(slot.url, slot.extra)) |f| {
+                    slot.status = f.status;
+                    slot.body = f.body;
+                } else |_| {}
+            } else {
+                var aw = std.Io.Writer.Allocating.init(alloc);
+                if (client.fetch(.{
+                    .location = .{ .url = slot.url },
+                    .response_writer = &aw.writer,
+                    .headers = .{ .user_agent = .{ .override = util.UA } },
+                    .extra_headers = slot.extra,
+                })) |r| {
+                    slot.status = r.status;
+                    slot.body = aw.written();
+                } else |_| {}
+            }
+        },
+        .redirect => {
+            if (g_redirect_hook) |h| {
+                slot.location = h(slot.url);
+            } else if (std.Uri.parse(slot.url)) |uri| {
+                var req = client.request(.GET, uri, .{
+                    .redirect_behavior = .unhandled,
+                    .headers = .{ .user_agent = .{ .override = util.UA } },
+                }) catch {
+                    slot.done.store(true, .release);
+                    return;
+                };
+                req.sendBodiless() catch {
+                    req.deinit();
+                    slot.done.store(true, .release);
+                    return;
+                };
+                var buf: [8192]u8 = undefined;
+                if (req.receiveHead(&buf)) |res| {
+                    if (res.head.location) |loc| slot.location = alloc.dupe(u8, loc) catch null;
+                } else |_| {}
+                req.deinit();
+            } else |_| {}
+        },
+    }
+    slot.done.store(true, .release);
+}
+
+pub fn fetchMany(slots: []ParallelSlot) void {
+    for (slots) |*slot| {
+        if (std.Thread.spawn(.{}, parallelWorker, .{slot})) |th| {
+            th.detach();
+        } else |_| {
+            parallelWorker(slot);
+        }
+    }
+}
+
+pub fn waitMany(slots: []ParallelSlot) void {
+    var waited: u64 = 0;
+    while (waited < FETCH_TIMEOUT_MS) : (waited += 2) {
+        var all = true;
+        for (slots) |*slot| {
+            if (!slot.done.load(.acquire)) {
+                all = false;
+                break;
+            }
+        }
+        if (all) return;
+        std.Io.sleep(util.g_client.io, .{ .nanoseconds = 2_000_000 }, .awake) catch {};
+    }
+}
+
+pub fn slotDone(slot: *ParallelSlot) bool {
+    return slot.done.load(.acquire);
 }
