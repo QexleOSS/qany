@@ -4,9 +4,18 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+### Added
+
+- One-term queries print an answer when the sentence carries a definitional pattern (`is a`, `was built`, `born in`).
+- `.github/FUNDING.yml` adds GitHub Sponsors and Ko-fi funding links.
+
 ### Changed
 
 - Source builds run `zig build-exe -O ReleaseFast src/main.zig` from a `src/` module layout. The binary and CLI stay unchanged.
+- Docs mode requires an official-host match when the ecosystem is known, in the first pass and at the answer gate. A `docs.` host or a `/docs/` path alone falls short, and relaxed-pass answers need the host match too.
+- The release workflow drops the x86_64-linux-musl smoke test step.
 
 ### Fixed
 
@@ -14,7 +23,12 @@ All notable changes to this project will be documented in this file. We follow [
 - Answer sentences must hit a distinctive (non-generic) query term. Off-topic pages sharing filler words (`systematic review` for a coffee question) do not answer. Search and research drop results matching no distinctive term; when filler remains alone (web engines failed), qany reports no results.
 - `who won X in <year>` answers require the year, a final/title/championship context, or an exact `won`; `previously` wins and `favourites to win` do not answer. `how old` answers require a year-scale unit, so `20 minutes` cannot answer the age of the universe; `age` counts as a hit for `old`.
 - Docs mode puts fresh official results ahead of stale official versions (Zig 0.11 docs rank behind fresh results); a topical stale official page fronts third-party results when no fresh official page exists. It counts versions mentioned in snippets when finding the newest version. Docs mode skips Wikipedia generator hits when web engines fail.
-- Unknown options (`qany --bogus`, `qany -x`) print usage and exit 2. Meta/intro sentences (`the good news is`, `learning how to`, `don't miss`, `Complete … guide …`) and no-verb title fragments ending in `on <Site>.` do not answer.
+- Unknown options (`qany --bogus`, `qany -x`) print usage and exit 2. Meta/intro sentences (`the good news is`, `learning how to`, `don't miss`, `Complete … guide …`) and no-verb title fragments ending in `on <Site>.` do not answer. Meta coverage grows with `we will explore`, `you now know`, `is not just about`, `See the …` starters, and numbered headings carrying a year and `-` in the first 70 characters.
+- Query terms keep dotted numbers whole (`3.11`) and keep single digits, so `type 2` asks carry the `2`. Candidates naming a different type (`type 1`, `T1D`, `T2D`) do not answer type-number asks.
+- Event patterns (`was built`, `founded in`, `born in`, `released in`) count as definitional patterns. Date asks add score when the year follows an event word within 45 characters and the first query term hits before the year.
+- URL trimming keeps balanced closing brackets, so `Foo_(bar)` URLs stay whole in fetch arguments.
+- Snippets decode HTML entities a second time when an `&` survives the first pass (`&amp;amp;` becomes `&`).
+- Multi-word `fetch` arguments with no URL token print usage and exit 2.
 
 ## [0.3.1] - 2026-12-14
 
@@ -114,7 +128,8 @@ All notable changes to this project will be documented in this file. We follow [
 
 - Packaging in `.github/workflows/release.yml` uses `zip -qr` for Windows targets.
 
-[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/QexleOSS/qany/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/QexleOSS/qany/compare/v0.2.0...v0.3.1
 [0.2.0]: https://github.com/QexleOSS/qany/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/QexleOSS/qany/compare/v0.1.0...v0.1.1
