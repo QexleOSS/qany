@@ -301,9 +301,22 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     var docs_ans_url: []const u8 = "";
     if (mode == .docs and util.extractVersion(query) == null) {
         if (eco) |host| {
-            for ([_][]const u8{ "/llms-full.txt", "/llms.txt" }) |path| {
-                const u = std.fmt.allocPrint(util.g_alloc, "https://{s}{s}", .{ host, path }) catch continue;
-                const body = fetch.getBody(u) orelse continue;
+            var probe_slots: [2]fetch.ParallelSlot = undefined;
+            var use: *[2]fetch.ParallelSlot = &probe_slots;
+            if (llms_host != null and util.eqlCi(llms_host.?, host)) {
+                use = &llms_slots;
+                fetch.waitOne(&use[0]);
+                fetch.waitOne(&use[1]);
+            } else {
+                probe_slots[0] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms-full.txt", .{host}), .extra = &accept_extra };
+                probe_slots[1] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms.txt", .{host}), .extra = &accept_extra };
+                fetch.fetchMany(probe_slots[0..2]);
+                fetch.waitMany(probe_slots[0..2]);
+            }
+            for ([_][]const u8{ "/llms-full.txt", "/llms.txt" }, 0..) |path, pi| {
+                _ = path;
+                const u = use[pi].url;
+                const body = slotBody(&use[pi]) orelse continue;
                 if (body.len < 300) continue;
                 const text = body[0..@min(body.len, 2_000_000)];
                 if (extract.bestSentences(text, terms, 2.0, min_hits, false, why_how, need_digit, 0, current_val, date_ask, .{ 0, 0, 0 })) |ds| {
@@ -406,10 +419,24 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                     const np_opt: ?usize = if (needle.len > 2) std.mem.indexOf(u8, stale_url, needle) else null;
                     if (np_opt) |np| {
                         const versionless = std.mem.concat(util.g_alloc, u8, &.{ stale_url[0 .. np + 1], stale_url[np + needle.len ..] }) catch "";
+                        var probed_urls: [4][]const u8 = undefined;
+                        var probe_n: usize = 0;
                         for ([_][]const u8{ versionless, "latest", "stable", "master" }) |seg| {
                             const probed = if (std.mem.startsWith(u8, seg, "http")) seg else std.mem.concat(util.g_alloc, u8, &.{ stale_url[0 .. np + 1], seg, stale_url[np + needle.len - 1 ..] }) catch continue;
                             if (probed.len == 0) continue;
-                            const page = fetchPageArchive(probed, false) orelse continue;
+                            probed_urls[probe_n] = probed;
+                            probe_n += 1;
+                        }
+                        var probe_slots: [4]fetch.ParallelSlot = undefined;
+                        for (probed_urls[0..probe_n], 0..) |u, pi| probe_slots[pi] = .{ .url = u, .extra = &accept_extra };
+                        fetch.fetchMany(probe_slots[0..probe_n]);
+                        fetch.waitMany(probe_slots[0..probe_n]);
+                        for (probed_urls[0..probe_n], 0..) |probed, pi| {
+                            const st = probe_slots[pi].status orelse continue;
+                            util.g_last_fetch_status = @backingInt(st);
+                            if (fetch.statusOk(st)) util.g_any_ok.store(true, .release);
+                            if (!fetch.statusOk(st) or probe_slots[pi].body.len == 0) continue;
+                            const page = pageFromBody(probe_slots[pi].body) orelse continue;
                             if (page.text.len <= 200) continue;
                             var term_hits: usize = 0;
                             for (terms) |t| {
