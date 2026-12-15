@@ -146,7 +146,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         if (seed) |host| {
             var have = false;
             for (results.items) |r| {
-                if (!util.containsCi(util.hostOf(r.url), host)) continue;
+                if (!docsmod.hostIsEco(util.hostOf(r.url), host)) continue;
                 if (util.extractVersion(query)) |v| {
                     if (docsmod.urlHasVersion(r.url, v)) {
                         have = true;
@@ -169,7 +169,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             }
         }
     }
-    const eco: ?[]const u8 = if (mode == .docs and eco_name != null) docsmod.inferEcoHost(&results, eco_name.?) else null;
+    const eco: ?[]const u8 = if (mode == .docs and eco_name != null) (docsmod.inferEcoHost(&results, eco_name.?) orelse docsmod.knownEcoHost(eco_name.?)) else null;
     var docs_ans: ?extract.Sent = null;
     var docs_ans_url: []const u8 = "";
     if (mode == .docs and util.extractVersion(query) == null) {
@@ -180,7 +180,8 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 if (body.len < 300) continue;
                 const text = body[0..@min(body.len, 2_000_000)];
                 if (extract.bestSentences(text, terms, 2.0, min_hits, false, why_how, need_digit, 0, current_val, date_ask, .{ 0, 0, 0 })) |ds| {
-                    if (ds.score > 2.5) {
+                    const llms_hits = if (terms.len >= 3) @max(min_hits, terms.len - 1) else min_hits;
+                    if (ds.score > 2.5 and ds.hits >= llms_hits) {
                         docs_ans = ds;
                         docs_ans_url = u;
                         break;
@@ -277,8 +278,10 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                     const needle = std.fmt.allocPrint(util.g_alloc, "/{s}/", .{sv}) catch "";
                     const np_opt: ?usize = if (needle.len > 2) std.mem.indexOf(u8, stale_url, needle) else null;
                     if (np_opt) |np| {
-                        for ([_][]const u8{ "latest", "master" }) |seg| {
-                            const probed = std.mem.concat(util.g_alloc, u8, &.{ stale_url[0 .. np + 1], seg, stale_url[np + needle.len - 1 ..] }) catch continue;
+                        const versionless = std.mem.concat(util.g_alloc, u8, &.{ stale_url[0 .. np + 1], stale_url[np + needle.len ..] }) catch "";
+                        for ([_][]const u8{ versionless, "latest", "stable", "master" }) |seg| {
+                            const probed = if (std.mem.startsWith(u8, seg, "http")) seg else std.mem.concat(util.g_alloc, u8, &.{ stale_url[0 .. np + 1], seg, stale_url[np + needle.len - 1 ..] }) catch continue;
+                            if (probed.len == 0) continue;
                             const page = fetchPageArchive(probed, false) orelse continue;
                             if (page.text.len <= 200) continue;
                             var term_hits: usize = 0;
@@ -372,6 +375,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         }
     }
     var best: ?extract.Sent = null;
+    var best_relaxed = false;
     var second: ?extract.Sent = null;
     var per_source: List(extract.Sent) = .empty;
     for (0..2) |pass| {
@@ -389,7 +393,14 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             }
             if (mode == .docs and util.containsCi(results.items[ridx].url, "/src/") and std.mem.endsWith(u8, results.items[ridx].url, ".html")) continue;
             const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
-            const bonus = rank_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
+            const title_bonus: f32 = blk: {
+                var th: usize = 0;
+                for (terms) |t| {
+                    if (t.len >= 3 and extract.termHit(results.items[ridx].title, t) != null) th += 1;
+                }
+                break :blk if (terms.len > 0) @as(f32, @floatFromInt(th)) / @as(f32, @floatFromInt(terms.len)) * 1.5 else 0;
+            };
+            const bonus = rank_bonus + title_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
             if (extract.bestSentences(text, terms, bonus, eff_min_hits, doc_is_snip.items[di], why_how, need_digit, recent_year, current_val, date_ask, max_ver_pool)) |s0| {
                 var s = s0;
                 if (s.text.len < 55) continue;
@@ -401,7 +412,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                     var ev_ok = true;
                     if (terms.len >= 3) {
                         const lt = terms[terms.len - 1];
-                        if (extract.lastTermMissing(s.text, lt)) ev_ok = false;
+                        if (extract.isDistinctTerm(lt) and !extract.isShapeWord(lt) and extract.lastTermMissing(s.text, lt)) ev_ok = false;
                     }
                     if (ev_ok) try upsertPerSource(&per_source, doc_res_idx.items, s);
                 }
@@ -410,6 +421,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                         if (doc_res_idx.items[old.doc] != ridx) second = old;
                     }
                     best = s;
+                    best_relaxed = docs_relaxed;
                 } else if (second == null or (ridx != doc_res_idx.items[best.?.doc] and s.score > second.?.score)) {
                     second = s;
                 }
@@ -441,13 +453,13 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         }
     } else if (best) |b| {
         const docs_ok = blk: {
-            if (mode != .docs or eco_stale) break :blk true;
+            if (mode != .docs or eco_stale or best_relaxed) break :blk true;
             const src_url = results.items[doc_res_idx.items[b.doc]].url;
             if (eco) |e| break :blk docsmod.ecoHostOk(util.hostOf(src_url), e);
             break :blk docsmod.isDocsishUrl(src_url);
         };
         const hits_ok = b.hits >= min_hits or (terms.len == 2 and b.hits == 1 and b.pat) or (b.hits >= 1 and b.hits + 1 >= min_hits and min_hits <= 2 and b.spat) or (why_how and b.hits >= 1 and b.pat) or b.tail or b.won;
-        if ((terms.len > 1 or b.pat) and b.score > 4.0 and hits_ok and docs_ok) {
+        if (!local_query and (terms.len > 1 or b.pat or b.score > 6.0) and b.score > 4.0 and hits_ok and docs_ok) {
             var toks: List([]const u8) = .empty;
             try extract.salientTokens(b.text, terms, &toks);
             var support: usize = 0;
