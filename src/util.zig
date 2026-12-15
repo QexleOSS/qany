@@ -30,13 +30,82 @@ pub fn eqlCi(a: []const u8, b: []const u8) bool {
 pub fn startsWithCi(s: []const u8, prefix: []const u8) bool {
     return s.len >= prefix.len and eqlCi(s[0..prefix.len], prefix);
 }
+fn upper(c: u8) u8 {
+    return std.ascii.toUpper(c);
+}
+fn minOpt(a: ?usize, b: ?usize) ?usize {
+    if (a) |av| {
+        if (b) |bv| return @min(av, bv);
+        return av;
+    }
+    return b;
+}
+fn findFrom(hay: []const u8, from: usize, limit: usize, ch: u8) ?usize {
+    if (from >= limit) return null;
+    const rel = std.mem.indexOfScalar(u8, hay[from..limit], ch) orelse return null;
+    return from + rel;
+}
+fn searchAnchored(hay: []const u8, needle: []const u8, first_pos: usize, limit: usize, anchor_offset: usize) ?usize {
+    const lo = lower(needle[anchor_offset]);
+    const up = upper(needle[anchor_offset]);
+    var pos = first_pos;
+    var next_lo = findFrom(hay, pos, limit, lo);
+    if (lo == up) {
+        while (next_lo) |cand| {
+            const cand_start = cand - anchor_offset;
+            if (eqlCi(hay[cand_start..][0..needle.len], needle)) return cand_start;
+            pos = cand + 1;
+            next_lo = findFrom(hay, pos, limit, lo);
+        }
+        return null;
+    }
+    var next_up: ?usize = null;
+    var up_valid = false;
+    var up_absent_to: usize = pos;
+    while (true) {
+        var cand: usize = undefined;
+        if (!up_valid and !(next_lo != null and next_lo.? < up_absent_to)) {
+            const search_from = @max(pos, up_absent_to);
+            const bound = if (next_lo) |n| @min(limit, n + 1 + 4096) else limit;
+            if (search_from >= bound and next_lo == null) return null;
+            next_up = findFrom(hay, search_from, bound, up);
+            up_absent_to = bound;
+            if (next_up != null) {
+                up_valid = true;
+            } else if (next_lo == null) {
+                return null;
+            }
+        }
+        if (up_valid) {
+            cand = minOpt(next_lo, next_up) orelse return null;
+        } else {
+            cand = next_lo orelse return null;
+        }
+        const cand_start = cand - anchor_offset;
+        if (eqlCi(hay[cand_start..][0..needle.len], needle)) return cand_start;
+        pos = cand + 1;
+        if (next_lo != null and next_lo.? == cand) {
+            next_lo = findFrom(hay, pos, limit, lo);
+        } else {
+            up_valid = false;
+            next_up = null;
+            up_absent_to = pos;
+        }
+    }
+}
 pub fn indexOfCi(hay: []const u8, needle: []const u8, start: usize) ?usize {
     if (needle.len == 0 or hay.len < needle.len) return null;
-    var i = start;
-    while (i + needle.len <= hay.len) : (i += 1) {
-        if (eqlCi(hay[i..][0..needle.len], needle)) return i;
+    const last_start = hay.len - needle.len;
+    if (start > last_start) return null;
+    var anchor: usize = 0;
+    for (needle, 0..) |c, idx| {
+        if (!std.ascii.isAlphabetic(c) and c != ' ') {
+            anchor = idx;
+            break;
+        }
     }
-    return null;
+    const limit = last_start + anchor + 1;
+    return searchAnchored(hay, needle, start + anchor, limit, anchor);
 }
 pub fn containsCi(hay: []const u8, needle: []const u8) bool {
     return indexOfCi(hay, needle, 0) != null;
@@ -314,6 +383,7 @@ pub fn jsonField(body: []const u8, key: []const u8) ?[]const u8 {
     }
     return null;
 }
+
 pub fn splitPath(url: []const u8) [][]const u8 {
     const no_scheme = urlNoScheme(url);
     const slash = std.mem.indexOfScalar(u8, no_scheme, '/') orelse return &.{};
