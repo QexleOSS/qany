@@ -85,6 +85,14 @@ fn applyFetched(slot: *fetch.ParallelSlot, parser: *const fn ([]const u8, *List(
     }
     return @backingInt(st);
 }
+fn braveWorker(body: []const u8, results: *List(util.Res)) void {
+    sources.parseBrave(body, results) catch {};
+}
+fn slotBody(slot: *fetch.ParallelSlot) ?[]const u8 {
+    const st = slot.status orelse return null;
+    if (!fetch.statusOk(st)) return null;
+    return slot.body;
+}
 fn termMatchesUrlOrTitle(r: util.Res, terms: []const []const u8, skip: []const u8) bool {
     for (terms) |t| {
         if (t.len < 4 or util.eqlCi(t, skip)) continue;
@@ -131,7 +139,25 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             }
         }
     }
-    const slots = try util.g_alloc.alloc(fetch.ParallelSlot, 7);
+    var llms_slots: [2]fetch.ParallelSlot = undefined;
+    var llms_host: ?[]const u8 = null;
+    if (mode == .docs and util.extractVersion(query) == null and eco_name != null) {
+        if (docsmod.knownEcoHost(eco_name.?)) |kh| {
+            llms_host = kh;
+            llms_slots[0] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms-full.txt", .{kh}), .extra = &accept_extra };
+            llms_slots[1] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms.txt", .{kh}), .extra = &accept_extra };
+            fetch.fetchMany(llms_slots[0..2]);
+        }
+    }
+    var site_url: ?[]const u8 = null;
+    if (mode == .docs and eco_name != null) {
+        if (docsmod.knownEcoHost(eco_name.?)) |kh| {
+            const q2 = try std.fmt.allocPrint(util.g_alloc, "site:{s} {s}", .{ kh, query });
+            const e2 = try util.percentEncode(q2, false);
+            site_url = try std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{e2});
+        }
+    }
+    const slots = try util.g_alloc.alloc(fetch.ParallelSlot, 8);
     var nslots: usize = 0;
     const i_brave = nslots;
     slots[nslots] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://search.brave.com/search?q={s}&source=web", .{enc}), .extra = &accept_extra };
@@ -166,9 +192,23 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         slots[nslots] = .{ .url = u, .extra = &accept_extra };
         nslots += 1;
     }
+    var i_site: ?usize = null;
+    if (site_url) |u| {
+        i_site = nslots;
+        slots[nslots] = .{ .url = u, .extra = &accept_extra };
+        nslots += 1;
+    }
     fetch.fetchMany(slots[0..nslots]);
+    fetch.waitOne(&slots[i_brave]);
+    var brave_th: ?std.Thread = null;
+    if (slots[i_brave].status) |st| {
+        if (fetch.statusOk(st) and slots[i_brave].body.len > 0) {
+            util.g_any_ok.store(true, .release);
+            brave_th = std.Thread.spawn(.{}, braveWorker, .{ slots[i_brave].body, &results }) catch null;
+        }
+    }
     fetch.waitMany(slots[0..nslots]);
-    _ = applyFetched(&slots[i_brave], sources.parseBrave, &results);
+    if (brave_th) |th| th.join() else _ = applyFetched(&slots[i_brave], sources.parseBrave, &results);
     {
         const before = results.items.len;
         const lite_200 = applyFetched(&slots[i_lite], sources.parseDDG, &results) == 200;
@@ -245,7 +285,11 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 if (std.fmt.allocPrint(util.g_alloc, "site:{s} {s}", .{ host, query }) catch null) |q2| {
                     if (util.percentEncode(q2, false) catch null) |e2| {
                         if (std.fmt.allocPrint(util.g_alloc, "https://lite.duckduckgo.com/lite/?q={s}", .{e2}) catch null) |uu| {
-                            _ = getParse(uu, sources.parseDDG, &results);
+                            if (i_site != null and std.mem.eql(u8, slots[i_site.?].url, uu)) {
+                                _ = applyFetched(&slots[i_site.?], sources.parseDDG, &results);
+                            } else {
+                                _ = getParse(uu, sources.parseDDG, &results);
+                            }
                         }
                     }
                 }
