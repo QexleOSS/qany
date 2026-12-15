@@ -224,10 +224,15 @@ pub fn versionParts(s: []const u8) [3]u32 {
     return out;
 }
 pub fn collapseWs(s: []const u8) ![]const u8 {
-    var toks: List([]const u8) = .empty;
+    var out: List(u8) = .empty;
     var it = std.mem.tokenizeAny(u8, s, " \t\r\n");
-    while (it.next()) |t| try toks.append(g_alloc, t);
-    return std.mem.join(g_alloc, " ", toks.items);
+    var first = true;
+    while (it.next()) |t| {
+        if (!first) try out.append(g_alloc, ' ');
+        first = false;
+        try out.appendSlice(g_alloc, t);
+    }
+    return out.items;
 }
 pub fn truncateWords(s: []const u8, max: usize) []const u8 {
     if (s.len <= max) return s;
