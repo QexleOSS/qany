@@ -429,6 +429,13 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         if (pp > last_hit) last_hit = pp;
                     }
                 }
+                if (hits == 0) {
+                    sidx += 1;
+                    i += 1;
+                    while (i < text.len and (text[i] == ' ' or text[i] == '\n')) i += 1;
+                    start = i;
+                    continue;
+                }
                 if (hits >= 2 and last_hit - first_hit < 120) score += 2.0;
                 var phrase_found = false;
                 if (terms.len >= 2) {
