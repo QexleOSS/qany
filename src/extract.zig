@@ -420,7 +420,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     }
                 }
                 var boilerplate = tail_weak;
-                if (util.containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to", "we will explore", "we'll explore", "we’ll explore", "you now know", "this is my understanding", "isn't just about", "isn’t just about", "is not just about", "is a very important part of", "ask question asked", "is a common task in" })) boilerplate = true;
+                if (util.containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to", "we will explore", "we'll explore", "we’ll explore", "you now know", "this is my understanding", "isn't just about", "isn’t just about", "is not just about", "is a very important part of", "ask question asked", "is a common task in", "the aim of this study", "aimed to summarize", "aimed to assess", "aimed to evaluate", "aim of this review", "we aimed to", "systematically review the current evidence" })) boilerplate = true;
                 if (!boilerplate) {
                     var want_digit = false;
                     for (terms) |t| {
@@ -571,7 +571,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         if (ai < disp.len and disp[ai] >= 'A' and disp[ai] <= 'Z' and maxYearIn(disp[0..@min(disp.len, 70)]) > 0 and util.containsCi(disp[0..@min(disp.len, 70)], " - ")) boilerplate = true;
                     }
                 }
-                if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete ", "See the ", "See how ", "See why ", "See when ", "We will explore ", "We'll explore ", "We’ll explore " })) boilerplate = true;
+                if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Dive into ", "Introduction Overview ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete ", "See the ", "See how ", "See why ", "See when ", "We will explore ", "We'll explore ", "We’ll explore " })) boilerplate = true;
                 if (!boilerplate) {
                     if (std.mem.indexOf(u8, disp, ": ")) |colon| {
                         if (colon <= 45) {
@@ -912,6 +912,10 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     const lt4 = terms[1];
                     if (util.inList(&.{ "work", "works", "meaning", "mean", "means", "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had", "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost" }, lt4)) last_term_ok = true;
                 }
+                if (!last_term_ok and terms.len == 2 and hits == 1 and strong_pat_found and term_hit_flags[0] and !term_hit_flags[1]) {
+                    const lt5 = terms[1];
+                    if (util.inList(&.{ "originate", "originated", "originates", "origin", "origins" }, lt5)) last_term_ok = true;
+                }
                 if (!last_term_ok and phrase_found and pat_found and hits >= min_hits_req) last_term_ok = true;
                 if (!last_term_ok and need_digit and cand_has_digit and terms.len > 0) {
                     const lt = terms[terms.len - 1];
@@ -987,6 +991,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         var ti: usize = 0;
                         const first_tok = if (util.nextTok(disp, &ti)) |tk| tk.tok else "";
                         if (terms.len > 0 and (util.eqlCi(first_tok, terms[0]) or fuzzyTermHit(first_tok, terms[0]) != null)) score += 3.0;
+                        if (terms.len >= 2 and (util.eqlCi(first_tok, terms[terms.len - 1]) or fuzzyTermHit(first_tok, terms[terms.len - 1]) != null)) score += 1.5;
                     }
                     if (causal_found and why_how and terms.len >= 2) {
                         const has_many_much = util.anyInList(terms, &.{ "many", "much" });
@@ -994,7 +999,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     }
                     if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial" })) score -= 3.0;
                     if (is_snip and std.mem.indexOfScalar(u8, text, '?') != null) score -= 3.0;
-                    if (util.startsWithAnyCi(disp, &.{ "He ", "She ", "They ", "This ", "These ", "Those ", "It ", "My ", "I " })) score -= 2.5;
+                    if (util.startsWithAnyCi(disp, &.{ "He ", "She ", "They ", "This ", "These ", "Those ", "It ", "My ", "I ", "Because " })) score -= 2.5;
                     if (disp.len > 5 and std.ascii.isDigit(disp[0]) and std.ascii.isDigit(disp[1]) and std.ascii.isDigit(disp[2]) and std.ascii.isDigit(disp[3]) and disp[4] == ':') score -= 3.0;
                     score -= @as(f32, @floatFromInt(cand.len)) / 90.0;
                     if (cand.len > 320) score -= 3.0 else if (cand.len > 220) score -= 1.5;
