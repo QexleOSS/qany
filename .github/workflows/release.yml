@@ -43,7 +43,7 @@ jobs:
           mkdir -p dist/stage
           BIN=qany
           [[ "$TARGET" == *windows* ]] && BIN=qany.exe
-          zig build-exe -O ReleaseFast -fstrip -target "$TARGET" \
+          zig build-exe -O ReleaseSafe -fstrip -target "$TARGET" \
             src/main.zig -femit-bin="dist/stage/$BIN"
           cp README.md dist/stage/
           if [[ "$TARGET" == *windows* ]]; then

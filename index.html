@@ -6,10 +6,10 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>qany: keyless web search and fetch, verbatim answers</title>
+    <title>qany</title>
     <meta
       name="description"
-      content="qany is a keyless zero-dependency command-line tool for web search, fetch, and official docs. Answers copy sentences from live pages word for word, with citations."
+      content="qany is a keyless zero-dependency command-line tool for web search, fetch & official docs. Answers copy sentences from live pages word for word, with citations."
     />
     <meta
       name="theme-color"
@@ -1031,6 +1031,9 @@
           width: 15px;
           height: 15px;
         }
+        .step .mode-seg {
+          margin-bottom: var(--s2);
+        }
 
         .site-footer {
           border-top: 1px solid var(--line);
@@ -1296,7 +1299,7 @@
           <div>
             <h1>Ask the web and get the exact sentence.</h1>
             <p class="lede">
-              qany searches, fetches, and reads official docs from 1
+              qany searches, fetches & reads official docs from 1
               zero-dependency binary. No API keys/accounts/cache. Answers copy
               sentences from live pages word for word and cite the source.
             </p>
@@ -1392,7 +1395,7 @@
           <h2>Nothing to memorise:</h2>
           <p class="sub">
             qany reads what you typed and routes it. A URL gets fetched,
-            <code class="mono">docs</code> goes to official documentation, and
+            <code class="mono">docs</code> goes to official documentation &
             everything else is a search. The explicit forms (<code class="mono"
               >qany search …</code
             >, <code class="mono">qany fetch …</code>,
@@ -1406,9 +1409,9 @@
               <div>
                 <h3>Search: answer first, sources after</h3>
                 <p>
-                  Federated results from Brave, Marginalia, and Wikipedia, fused
-                  by reciprocal rank. The best-matching verbatim sentence from
-                  the top fetched pages leads, with citations.
+                  Federated results from Brave, Marginalia & Wikipedia, fused by
+                  reciprocal rank. The best-matching verbatim sentence from the
+                  top fetched pages leads, with citations.
                 </p>
               </div>
               <button
@@ -1454,7 +1457,7 @@
                   Name a version and that version wins.
                   <code>qany docs python 3.11 asyncio gather</code> searches the
                   3.11 docs, not the latest. Leave the version out, as in
-                  <code>qany docs zig http client</code>, and
+                  <code>qany docs zig http client</code> &
                   <code>/latest/</code> and <code>/stable/</code> URLs come
                   first while old versioned paths drop. Known ecosystems are
                   also probed for <code>llms-full.txt</code>.
@@ -1603,24 +1606,45 @@
             <div class="step">
               <span class="step-num">1</span>
               <h3>Pick one command</h3>
+              <div
+                class="mode-seg"
+                role="group"
+                aria-label="Operating system"
+                data-tabs
+                data-tabs-pre="osCmd"
+                data-tabs-copy="osCopy"
+              >
+                <button
+                  type="button"
+                  aria-pressed="true"
+                  data-cmd="curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh"
+                >
+                  Linux/macOS
+                </button>
+                <button
+                  type="button"
+                  aria-pressed="false"
+                  data-cmd="Invoke-RestMethod https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | Invoke-Expression"
+                >
+                  Windows PowerShell
+                </button>
+              </div>
               <div class="code-block">
-                <pre>
-curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
-irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex</pre>
+                <pre id="osCmd">
+curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh</pre>
                 <button
                   type="button"
                   class="copy-btn"
-                  data-copy="curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh
-irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex"
-                  aria-label="Copy install commands"
-                  title="Copy install commands"
+                  id="osCopy"
+                  data-copy="curl -fsSL https://raw.githubusercontent.com/QexleOSS/qany/main/install.sh | sh"
+                  aria-label="Copy install command"
+                  title="Copy install command"
                 >
                   <svg><use href="#i-copy" /></svg>
                 </button>
               </div>
               <p style="margin-top: var(--s3)">
-                Linux and macOS use the first line. Windows PowerShell uses the
-                second. Prebuilt binaries for all six targets are on the
+                Prebuilt binaries for all six targets are on the
                 <a
                   href="https://github.com/QexleOSS/qany/releases"
                   target="_blank"
@@ -1632,21 +1656,52 @@ irm https://raw.githubusercontent.com/QexleOSS/qany/main/install.ps1 | iex"
             <div class="step">
               <span class="step-num">2</span>
               <h3>Or use your package manager</h3>
+              <div
+                class="mode-seg"
+                role="group"
+                aria-label="Package manager"
+                data-tabs
+                data-tabs-pre="pmCmd"
+                data-tabs-copy="pmCopy"
+              >
+                <button
+                  type="button"
+                  aria-pressed="true"
+                  data-cmd="npm i -g @qexle/qany"
+                >
+                  npm
+                </button>
+                <button
+                  type="button"
+                  aria-pressed="false"
+                  data-cmd="pnpm add -g @qexle/qany"
+                >
+                  pnpm
+                </button>
+                <button
+                  type="button"
+                  aria-pressed="false"
+                  data-cmd="bun i -g @qexle/qany"
+                >
+                  bun
+                </button>
+                <button
+                  type="button"
+                  aria-pressed="false"
+                  data-cmd="yarn global add @qexle/qany"
+                >
+                  yarn
+                </button>
+              </div>
               <div class="code-block">
-                <pre>
-npm i -g @qexle/qany
-pnpm add -g @qexle/qany
-bun i -g @qexle/qany
-yarn global add @qexle/qany</pre>
+                <pre id="pmCmd">npm i -g @qexle/qany</pre>
                 <button
                   type="button"
                   class="copy-btn"
-                  data-copy="npm i -g @qexle/qany
-pnpm add -g @qexle/qany
-bun i -g @qexle/qany
-yarn global add @qexle/qany"
-                  aria-label="Copy install commands"
-                  title="Copy install commands"
+                  id="pmCopy"
+                  data-copy="npm i -g @qexle/qany"
+                  aria-label="Copy install command"
+                  title="Copy install command"
                 >
                   <svg><use href="#i-copy" /></svg>
                 </button>
@@ -1661,11 +1716,11 @@ yarn global add @qexle/qany"
               <h3>Or build from source</h3>
               <div class="code-block">
                 <pre>
-zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany</pre>
+zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
                 <button
                   type="button"
                   class="copy-btn"
-                  data-copy="zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany"
+                  data-copy="zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany"
                   aria-label="Copy build command"
                   title="Copy build command"
                 >
@@ -2236,7 +2291,7 @@ zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany</pre>
                 title: "HTTP client: Zig Learn",
                 url: "https://ziglang.org/learn/http-client/",
                 snippet:
-                  "std.http.Client: fetch, headers, redirects, and response writers.",
+                  "std.http.Client: fetch, headers, redirects & response writers.",
               },
               {
                 title: "std.http.Client: Zig standard library",
@@ -2254,7 +2309,7 @@ zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany</pre>
             raw,
             demo: true,
             title: "github.com/ziglang/zig: README (sample)",
-            text: "# ziglang/zig\n\nZig is a general-purpose programming language and toolchain for maintaining robust, optimal and reusable software.\n\nZig focuses on: debugging, performance, safety, multitarget support, and C interop, with no hidden control flow, no preprocessor, and no garbage collection.\n\n… [sample truncated. The binary prints the full README]",
+            text: "# ziglang/zig\n\nZig is a general-purpose programming language and toolchain for maintaining robust, optimal and reusable software.\n\nZig focuses on: debugging, performance, safety, multitarget support & C interop, with no hidden control flow, no preprocessor & no garbage collection.\n\n… [sample truncated. The binary prints the full README]",
             truncated: true,
           }),
         },
@@ -2428,7 +2483,7 @@ zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany</pre>
             renderError({
               raw: q,
               title: "Could not fetch that page from the browser.",
-              body: `Most sites block cross-origin reads, and no snapshot was reachable either. The binary fetches the page and falls back to the Wayback Machine: <code>qany ${esc(q)}</code>`,
+              body: `Most sites block cross-origin reads & no snapshot was reachable either. The binary fetches the page and falls back to the Wayback Machine: <code>qany ${esc(q)}</code>`,
               retryDemo: true,
             });
           }
@@ -2459,6 +2514,19 @@ zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany</pre>
       $$("[data-copy]").forEach((b) =>
         b.addEventListener("click", () => copyText(b.dataset.copy, b)),
       );
+      $$("[data-tabs]").forEach((group) => {
+        const pre = document.getElementById(group.dataset.tabsPre);
+        const copyBtn = document.getElementById(group.dataset.tabsCopy);
+        group.addEventListener("click", (e) => {
+          const b = e.target.closest("[data-cmd]");
+          if (!b) return;
+          $$("[data-cmd]", group).forEach((x) =>
+            x.setAttribute("aria-pressed", String(x === b)),
+          );
+          pre.textContent = b.dataset.cmd;
+          copyBtn.dataset.copy = b.dataset.cmd;
+        });
+      });
       $("#heroTry").addEventListener("click", () => {
         const gui = $("#try");
         gui.classList.add("attn");

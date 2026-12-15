@@ -20,7 +20,7 @@ No API keys/accounts/cache files/config. 1 static binary for you to install.
 
 ## Install
 
-Prebuilt binaries for Linux (x86_64/aarch64), macOS (x86_64/arm64), and
+Prebuilt binaries for Linux (x86_64/aarch64), macOS (x86_64/arm64) &
 Windows (x86_64/arm64) are on the [Releases page](https://github.com/QexleOSS/qany/releases).
 You can find the release history in [CHANGELOG.md](CHANGELOG.md).
 
@@ -36,8 +36,8 @@ npm i -g @qexle/qany        # or: bun i -g @qexle/qany
 Build from source instead (needs Zig 0.17.1):
 
 ```sh
-zig build-exe -O ReleaseFast src/main.zig -femit-bin=qany              # -> ./qany
-zig build-exe -O ReleaseFast -target x86_64-windows src/main.zig -femit-bin=qany.exe  # cross-compile
+zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany              # -> ./qany
+zig build-exe -O ReleaseSafe -target x86_64-windows src/main.zig -femit-bin=qany.exe  # cross-compile
 ```
 
 ## Usage (nothing to memorize)
@@ -61,7 +61,7 @@ PDF URLs return their extracted text (FlateDecode contents decoded through
 each font's ToUnicode map).
 GitHub repo URLs return the README (via `raw.githubusercontent.com`); GitHub
 `/blob/` URLs return the raw file. Reddit post URLs return the post and
-comments from the keyless Arctic Shift archive, and X status URLs return the
+comments from the keyless Arctic Shift archive & X status URLs return the
 tweet via X's syndication endpoint, because both sites block direct fetch.
 If a live fetch is refused, qany falls back to the matching Wayback Machine
 snapshot.
@@ -69,7 +69,7 @@ snapshot.
 Search fuses results from DuckDuckGo Lite (workhorse web index), Brave (429s
 stdlib-TLS clients from many IPs; fused when it answers), Marginalia (HTML
 search needs no key and always runs; its api2 JSON API runs only if you set
-your own key (`export MARGINALIA_API_KEY=your-key`)), and Wikipedia (structured facts),
+your own key (`export MARGINALIA_API_KEY=your-key`)) & Wikipedia (structured facts),
 ranked by reciprocal rank. Every source is optional so if you block 1, you'll
 still get results from the others.
 
@@ -81,16 +81,16 @@ It notes when the winning sentence's salient terms also appear in another
 independent source (that's only token overlap, not agreement with the claim),
 so qany says "matching terms in N other source(s)" rather than corroborated.
 
-Docs mode boosts official-looking hosts (`docs.*`, `/docs/`, and the host
+Docs mode boosts official-looking hosts (`docs.*`, `/docs/` & the host
 qany infers for the named ecosystem from the results, e.g. `zig` →
-`ziglang.org`), prefers `/latest/`/`/stable/` URLs, and demotes old
+`ziglang.org`), prefers `/latest/`/`/stable/` URLs & demotes old
 versioned paths unless you named a version (e.g., `qany docs python 3.11 …`) the exact-version pages get boosted & `/latest/`
 loses. When qany identifies that host, it
 probes the official `llms-full.txt`/`llms.txt` (latest by definition) and
 answers verbatim from it when present.
 
 Research mode runs search with higher limits and lower hit and score
-bars. It fetches up to 10 pages (one per host), lists 20 results, and
+bars. It fetches up to 10 pages (one per host), lists 20 results &
 prints up to six top-scoring sentences, one per source, with duplicates
 dropped. Sources that disagree stay visible.
 
