@@ -210,12 +210,8 @@
         @media (forced-colors: active) {
           .btn-primary,
           .btn-ghost,
-          .chip,
           .seg button[aria-pressed="true"] {
             border: 1px solid ButtonText;
-          }
-          .skel {
-            background: GrayText !important;
           }
         }
       }
@@ -420,11 +416,6 @@
           corner-shape: squircle;
           transition: box-shadow 220ms ease-out;
         }
-        .gui.attn {
-          box-shadow:
-            0 0 0 3px var(--accent-deep),
-            var(--shadow-float);
-        }
         .gui-top {
           display: flex;
           align-items: center;
@@ -457,48 +448,6 @@
           font-weight: 600;
           font-size: 0.9375rem;
           margin: 0;
-        }
-        .query-row {
-          display: flex;
-          gap: var(--s2);
-          align-items: stretch;
-        }
-        .query-field {
-          flex: 1 1 auto;
-          display: flex;
-          align-items: center;
-          gap: var(--s2);
-          min-width: 0;
-          background: var(--field);
-          border: 1px solid var(--line-strong);
-          border-radius: var(--r-md);
-          padding-inline: var(--s3);
-          transition:
-            border-color var(--ease-state),
-            box-shadow var(--ease-state);
-        }
-        .query-field:focus-within {
-          border-color: var(--accent-deep);
-          box-shadow: 0 0 0 3px var(--tint-soft);
-        }
-        .query-field .chev {
-          color: var(--accent-deep);
-          font-family: var(--font-mono);
-          font-weight: 700;
-          flex: none;
-        }
-        .query-field input {
-          flex: 1;
-          min-width: 0;
-          border: 0;
-          background: transparent;
-          color: var(--ink);
-          font: 400 1rem/1.4 var(--font-mono);
-          padding: var(--s3) 0;
-          outline: none;
-        }
-        .query-field input::placeholder {
-          color: var(--ink-3);
         }
         .mode-seg {
           display: inline-flex;
@@ -537,65 +486,7 @@
         .mode-seg button:active {
           opacity: 0.8;
         }
-        .chip {
-          font-family: var(--font-mono);
-          font-size: 0.8125rem;
-          min-height: 36px;
-          padding: var(--s1) var(--s3);
-          border-radius: var(--r-chip);
-          border: 1px solid var(--line-strong);
-          background: transparent;
-          color: var(--ink-2);
-          cursor: pointer;
-          transition:
-            background var(--ease-press),
-            color var(--ease-press),
-            border-color var(--ease-press);
-        }
-        .chip:hover {
-          background: var(--surface-2);
-          color: var(--ink);
-          border-color: var(--accent-deep);
-        }
-        .chip:active {
-          opacity: 0.8;
-        }
 
-        .output {
-          border-radius: var(--r-md);
-          background: var(--field);
-          padding: var(--s4);
-          min-height: 13.5rem;
-          display: grid;
-          gap: var(--s3);
-          align-content: start;
-        }
-        .out-head {
-          display: flex;
-          align-items: flex-start;
-          gap: var(--s3);
-          flex-wrap: wrap;
-        }
-        .out-title {
-          font-size: 1rem;
-          font-weight: 600;
-          margin: 0;
-          flex: 1;
-          min-width: 12rem;
-          overflow-wrap: anywhere;
-        }
-        .out-actions {
-          display: flex;
-          gap: var(--s2);
-          flex-wrap: wrap;
-        }
-        .answer {
-          background: var(--tint-soft);
-          border-radius: var(--r-sm);
-          padding: var(--s3) var(--s4);
-          display: grid;
-          gap: var(--s2);
-        }
         .answer-label {
           display: flex;
           align-items: center;
@@ -614,31 +505,6 @@
           color: var(--ink-2);
           font-weight: 500;
         }
-        .answer-sentence {
-          margin: 0;
-          font-size: 1.0625rem;
-          line-height: 1.55;
-        }
-        .answer-sentence .sweep {
-          background-image: linear-gradient(var(--tint), var(--tint));
-          background-repeat: no-repeat;
-          background-size: 0% 100%;
-          padding-inline: 2px;
-          margin-inline: -2px;
-        }
-        .answer-sentence .sweep.go {
-          animation: sweep 240ms var(--ease-state) forwards;
-        }
-        @keyframes sweep {
-          to {
-            background-size: 100% 100%;
-          }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .answer-sentence .sweep {
-            background-size: 100% 100%;
-          }
-        }
         .cite {
           font-size: 0.72em;
           font-weight: 700;
@@ -649,55 +515,6 @@
         }
         .cite:hover {
           text-decoration: underline;
-        }
-        .results {
-          list-style: none;
-          margin: 0;
-          padding: 0;
-          display: grid;
-        }
-        .results li {
-          padding: var(--pad-row) 0;
-          border-top: 1px solid var(--line);
-          display: grid;
-          gap: 2px;
-        }
-        .results li:first-child {
-          border-top: 0;
-        }
-        .result-title {
-          font-weight: 600;
-          font-size: 0.9375rem;
-          color: var(--ink);
-          text-decoration: none;
-          overflow-wrap: anywhere;
-        }
-        .result-title:hover {
-          text-decoration: underline;
-          text-decoration-color: var(--accent-deep);
-        }
-        .result-meta {
-          font-family: var(--font-mono);
-          font-size: var(--text-micro);
-          color: var(--ink-3);
-          overflow-wrap: anywhere;
-        }
-        .result-snip {
-          color: var(--ink-2);
-          font-size: var(--text-sm);
-          line-height: 1.55;
-          margin: 0;
-        }
-        .fetch-text {
-          font-family: var(--font-mono);
-          font-size: 0.84375rem;
-          line-height: 1.65;
-          white-space: pre-wrap;
-          overflow-wrap: anywhere;
-          margin: 0;
-          max-height: 17rem;
-          overflow: auto;
-          padding-inline-end: var(--s2);
         }
         .note {
           display: flex;
@@ -713,83 +530,12 @@
           font-size: 0.8125rem;
           overflow-wrap: anywhere;
         }
-        .error-box .answer-label svg {
-          color: var(--danger);
-        }
-        .skel {
-          border-radius: 6px;
-          background: var(--surface-2);
-        }
-        .skel-line {
-          height: 0.95em;
-          margin: 0.35em 0;
-        }
-        .skel-row {
-          display: grid;
-          gap: 6px;
-          padding: var(--s3) 0;
-          border-top: 1px solid var(--line);
-        }
-        .gui-foot {
-          display: flex;
-          flex-wrap: wrap;
-          gap: var(--s3);
-          align-items: center;
-          justify-content: space-between;
-        }
-        .history {
-          display: flex;
-          flex-wrap: wrap;
-          gap: var(--s2);
-          align-items: center;
-          font-size: var(--text-sm);
-          color: var(--ink-3);
-          min-width: 0;
-        }
-        .history[hidden] {
-          display: none;
-        }
-        .history .chip {
-          max-width: 16rem;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .kbd-hint {
-          font-size: var(--text-micro);
-          color: var(--ink-3);
-        }
-        .kbd-hint kbd {
-          font-family: var(--font-mono);
-          background: var(--surface-2);
-          border: 1px solid var(--line-strong);
-          border-bottom-width: 2px;
-          border-radius: 5px;
-          padding: 0 5px;
-          font-size: 0.72rem;
-        }
         @container (max-width: 560px) {
           .prompt-line {
             flex: 1 1 100%;
           }
-          .gui-top .mode-seg button {
-            padding-inline: var(--s2);
-          }
           .gui-body {
             padding: var(--s4);
-          }
-          .query-row {
-            flex-wrap: wrap;
-          }
-          .query-field {
-            flex-basis: 100%;
-          }
-          .query-row .btn-primary {
-            flex: 1 1 100%;
-            min-height: 48px;
-          }
-          .output {
-            min-height: 11rem;
           }
         }
 
@@ -1084,9 +830,6 @@
               calc(var(--s1) + env(safe-area-inset-bottom));
             transition: transform var(--ease-state);
           }
-          body:has(#queryInput:focus) .tabbar {
-            transform: translateY(110%);
-          }
           .tabbar a {
             flex: 1;
             display: flex;
@@ -1123,7 +866,7 @@
     </style>
   </head>
   <body>
-    <a class="skip-link" href="#try">Skip to the qany demo</a>
+    <a class="skip-link" href="#install">Skip to install qany</a>
 
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <defs>
@@ -1297,95 +1040,40 @@
       <section class="hero">
         <div class="wrap hero-grid">
           <div>
-            <h1>Ask the web and get the exact sentence.</h1>
+            <h1>Ask the web & get the exact sentence.</h1>
             <p class="lede">
               qany searches, fetches & reads official docs from 1
               zero-dependency binary. No API keys/accounts/cache. Answers copy
               sentences from live pages word for word and cite the source.
             </p>
             <div class="hero-ctas">
-              <a class="btn btn-primary" href="#try" id="heroTry"
-                >Try qany in your browser</a
+              <a class="btn btn-primary" href="#install">Install qany</a>
+              <a
+                class="btn btn-ghost"
+                href="https://github.com/sponsors/QexleOSS"
+                target="_blank"
+                rel="noreferrer"
+                >Support qany</a
               >
-              <a class="btn btn-ghost" href="#install">Install it</a>
             </div>
           </div>
 
-          <div class="gui" id="try" aria-label="Interactive qany demo">
+          <div class="gui" id="try" aria-label="Demo unavailable">
             <div class="gui-top">
-              <span class="prompt-line"
-                ><span class="qmark">$</span>
-                <span id="promptLine">qany</span></span
-              >
+              <span class="prompt-line"><span class="qmark">$</span> qany</span>
             </div>
-
-            <form class="gui-body" id="guiForm" autocomplete="off">
-              <p class="gui-label" id="queryLabel">
-                Ask anything, or paste a URL.
+            <div class="gui-body">
+              <p class="gui-label">Demo unavailable at the moment.</p>
+              <p class="note">
+                <span>
+                  The browser demo is unavailable right now. qany itself works
+                  fine locally
+                </span>
               </p>
-
-              <div class="query-row">
-                <div class="query-field">
-                  <span class="chev" aria-hidden="true">&gt;</span>
-                  <input
-                    id="queryInput"
-                    type="text"
-                    size="1"
-                    aria-labelledby="queryLabel"
-                    placeholder="where did yazidis originate"
-                    inputmode="search"
-                    autocapitalize="off"
-                    spellcheck="false"
-                    enterkeyhint="search"
-                    required
-                  />
-                </div>
-                <button class="btn btn-primary" type="submit" id="runBtn">
-                  Run qany
-                </button>
+              <div>
+                <a class="btn btn-primary" href="#install">Install qany</a>
               </div>
-
-              <div class="mode-seg" role="group" aria-label="Force a mode">
-                <button type="button" data-mode="auto" aria-pressed="true">
-                  Auto
-                </button>
-                <button type="button" data-mode="search" aria-pressed="false">
-                  <svg><use href="#i-search" /></svg>Search
-                </button>
-                <button type="button" data-mode="fetch" aria-pressed="false">
-                  <svg><use href="#i-fetch" /></svg>Fetch
-                </button>
-                <button type="button" data-mode="docs" aria-pressed="false">
-                  <svg><use href="#i-docs" /></svg>Docs
-                </button>
-              </div>
-
-              <div
-                class="output"
-                id="output"
-                role="log"
-                aria-live="polite"
-                aria-label="qany output"
-              ></div>
-
-              <div class="gui-foot">
-                <div class="history" id="historyWrap" hidden>
-                  <span>Recent:</span
-                  ><span id="historyList" style="display: contents"></span>
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-mini"
-                    id="clearHistory"
-                  >
-                    Clear history
-                  </button>
-                </div>
-                <p class="kbd-hint" style="margin: 0">
-                  <kbd>/</kbd> focuses the prompt · <kbd>⌘↵</kbd> runs ·
-                  <kbd>esc</kbd> clears
-                </p>
-              </div>
-            </form>
+            </div>
           </div>
         </div>
       </section>
@@ -1414,14 +1102,6 @@
                   top fetched pages leads, with citations.
                 </p>
               </div>
-              <button
-                type="button"
-                class="btn btn-ghost btn-mini"
-                data-fill="where did yazidis originate"
-                data-mode-force="search"
-              >
-                Try this search
-              </button>
             </div>
             <div class="mode-row">
               <span class="mode-cmd"
@@ -1437,14 +1117,6 @@
                   Machine snapshot.
                 </p>
               </div>
-              <button
-                type="button"
-                class="btn btn-ghost btn-mini"
-                data-fill="https://github.com/ziglang/zig"
-                data-mode-force="fetch"
-              >
-                Try this fetch
-              </button>
             </div>
             <div class="mode-row">
               <span class="mode-cmd"
@@ -1463,14 +1135,6 @@
                   also probed for <code>llms-full.txt</code>.
                 </p>
               </div>
-              <button
-                type="button"
-                class="btn btn-ghost btn-mini"
-                data-fill="docs python 3.11 asyncio gather"
-                data-mode-force="docs"
-              >
-                Try this docs query
-              </button>
             </div>
           </div>
         </div>
@@ -1526,7 +1190,14 @@
               <blockquote>
                 "Yazidi faith originated in northern Iraq, centred on the shrine
                 of Lalish and the villages around Mount Sinjar."
-                <a class="cite" href="#try" aria-label="Source 1">[1]</a>
+                <a
+                  class="cite"
+                  href="https://en.wikipedia.org/wiki/Yazidis"
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Source 1: Yazidis on Wikipedia"
+                  >[1]</a
+                >
               </blockquote>
               <figcaption class="srcs">
                 <span><span class="n">1</span>Yazidis: en.wikipedia.org</span>
@@ -1539,7 +1210,7 @@
                   margin: var(--s4) 0 0;
                 "
               >
-                Sample output in qany format. Run the demo above for live text.
+                Sample output in qany format. Install qany to run it live.
               </p>
             </figure>
           </div>
@@ -1590,8 +1261,7 @@
               </div>
               <div class="src-role" role="cell">Structured facts</div>
               <p class="src-note" role="cell">
-                Proper first-paragraph extracts. The browser demo above can
-                reach this source 99% of the time.
+                Proper first-paragraph extracts.
               </p>
             </div>
           </div>
@@ -1739,9 +1409,7 @@ zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
                 <a href="https://ziglang.org/download/" rel="noreferrer"
                   >Zig 0.17.1</a
                 >
-                first. One file, standard library only. Put the binary on your
-                PATH and <code class="mono">qany …</code> works from any
-                terminal, agent, or script.
+                first. Standard library only. Put the binary on your PATH
               </p>
             </div>
           </div>
@@ -1767,8 +1435,8 @@ zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
           configure.
         </p>
         <nav class="footer-nav" aria-label="Footer">
-          <a href="#try">Try it</a><a href="#routing">Routing</a
-          ><a href="#sources">Sources</a><a href="#install">Install</a
+          <a href="#routing">Routing</a><a href="#sources">Sources</a
+          ><a href="#install">Install</a
           ><a
             href="https://github.com/QexleOSS/qany"
             target="_blank"
@@ -1780,9 +1448,6 @@ zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
     </footer>
 
     <nav class="tabbar" aria-label="Sections">
-      <a href="#try"
-        ><svg><use href="#i-play" /></svg>Try</a
-      >
       <a href="#routing"
         ><svg><use href="#i-route" /></svg>Routing</a
       >
@@ -1798,112 +1463,6 @@ zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
       "use strict";
       const $ = (s, r = document) => r.querySelector(s);
       const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-      const reducedMotion = matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      const input = $("#queryInput"),
-        form = $("#guiForm"),
-        output = $("#output"),
-        promptLine = $("#promptLine"),
-        runBtn = $("#runBtn");
-
-      let forcedMode = "auto";
-      function looksLikeUrl(s) {
-        const t = s.trim();
-        if (!t || /\s/.test(t)) return false;
-        if (/^(https?:\/\/|www\.)/i.test(t)) return true;
-        const host = t.split("/")[0];
-        const dot = host.lastIndexOf(".");
-        return (
-          dot > 0 &&
-          dot < host.length - 1 &&
-          /^[a-z]+$/i.test(host.slice(dot + 1)) &&
-          /^[a-z0-9]/i.test(t)
-        );
-      }
-      function detectMode(raw) {
-        const q = raw.trim();
-        if (!q) return "search";
-        if (/^(docs?|documentation)\s+/i.test(q)) return "docs";
-        if (/^\S+\s+(docs?|documentation)(\s|$)/i.test(q)) return "docs";
-        if (looksLikeUrl(q)) return "fetch";
-        return "search";
-      }
-      function modeFor(raw) {
-        return forcedMode === "auto" ? detectMode(raw) : forcedMode;
-      }
-      function updateRoute() {
-        promptLine.textContent = input.value.trim()
-          ? "qany " + input.value.trim().slice(0, 48)
-          : "qany";
-      }
-      $$(".mode-seg [data-mode]").forEach((b) =>
-        b.addEventListener("click", () => {
-          forcedMode = b.dataset.mode;
-          $$(".mode-seg [data-mode]").forEach((x) =>
-            x.setAttribute("aria-pressed", String(x === b)),
-          );
-          updateRoute();
-        }),
-      );
-      function setForcedMode(m) {
-        forcedMode = m;
-        $$(".mode-seg [data-mode]").forEach((x) =>
-          x.setAttribute("aria-pressed", String(x.dataset.mode === m)),
-        );
-        updateRoute();
-      }
-      input.addEventListener("input", updateRoute);
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-          input.value = "";
-          updateRoute();
-        }
-        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-          e.preventDefault();
-          form.requestSubmit();
-        }
-      });
-      document.addEventListener("keydown", (e) => {
-        if (
-          e.key === "/" &&
-          !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) &&
-          !e.metaKey &&
-          !e.ctrlKey &&
-          !e.altKey
-        ) {
-          e.preventDefault();
-          $("#try").scrollIntoView({
-            behavior: reducedMotion ? "auto" : "smooth",
-            block: "center",
-          });
-          input.focus();
-        }
-      });
-
-      const esc = (s) =>
-        String(s ?? "").replace(
-          /[&<>"']/g,
-          (c) =>
-            ({
-              "&": "&amp;",
-              "<": "&lt;",
-              ">": "&gt;",
-              '"': "&quot;",
-              "'": "&#39;",
-            })[c],
-        );
-      const truncW = (s, n) =>
-        s.length <= n ? s : s.slice(0, s.lastIndexOf(" ", n) || n).trim();
-      const hostOf = (u) => {
-        try {
-          return new URL(
-            u.startsWith("http") ? u : "https://" + u,
-          ).hostname.replace(/^www\./, "");
-        } catch {
-          return u;
-        }
-      };
       async function copyText(text, btn) {
         let ok = false;
         try {
@@ -1944,573 +1503,6 @@ zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
         }
         return ok;
       }
-      function commandFor(raw) {
-        const q = raw.trim();
-        return q ? "qany " + q : "qany <query>";
-      }
-
-      let history = [];
-      try {
-        history = JSON.parse(localStorage.getItem("qany-history") || "[]");
-      } catch {}
-      function renderHistory() {
-        const wrap = $("#historyWrap"),
-          list = $("#historyList");
-        wrap.hidden = !history.length;
-        list.innerHTML = "";
-        history.slice(0, 6).forEach((h) => {
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "chip";
-          b.textContent = h;
-          b.title = h;
-          b.addEventListener("click", () => {
-            input.value = h;
-            updateRoute();
-            run(h);
-          });
-          list.append(b);
-        });
-      }
-      function pushHistory(q) {
-        history = [
-          q,
-          ...history.filter((h) => h.toLowerCase() !== q.toLowerCase()),
-        ].slice(0, 6);
-        try {
-          localStorage.setItem("qany-history", JSON.stringify(history));
-        } catch {}
-        renderHistory();
-      }
-      $("#clearHistory").addEventListener("click", () => {
-        history = [];
-        try {
-          localStorage.removeItem("qany-history");
-        } catch {}
-        renderHistory();
-      });
-      renderHistory();
-
-      function setBusy(b) {
-        output.setAttribute("aria-busy", String(b));
-        runBtn.toggleAttribute("disabled", b);
-      }
-      function skeletonHTML() {
-        return `<div aria-hidden="true">
-    <div class="skel skel-line" style="width:42%"></div>
-    <div class="skel skel-line" style="width:88%"></div>
-    <div class="skel skel-line" style="width:64%"></div>
-    <div class="skel-row"><div class="skel skel-line" style="width:55%"></div><div class="skel skel-line" style="width:92%"></div></div>
-    <div class="skel-row"><div class="skel skel-line" style="width:48%"></div><div class="skel skel-line" style="width:85%"></div></div>
-  </div>
-  <p class="note"><span>Fetching live sources…</span></p>`;
-      }
-      function resultsHTML(results) {
-        return `<ol class="results">${results
-          .map(
-            (r, i) => `
-    <li>
-      <a class="result-title" href="${esc(r.url)}" target="_blank" rel="noreferrer">${i + 1}. ${esc(r.title)}</a>
-      <span class="result-meta">${esc(hostOf(r.url))}</span>
-      ${r.snippet ? `<p class="result-snip">${esc(r.snippet)}</p>` : ""}
-      <span class="result-meta">${esc(r.url)}</span>
-    </li>`,
-          )
-          .join("")}</ol>`;
-      }
-      function citeLinks(nums) {
-        return nums
-          .map(
-            (n) =>
-              `<a class="cite" href="#result-${n}" aria-label="Source ${n}">[${n}]</a>`,
-          )
-          .join("");
-      }
-      function answerHTML(data) {
-        const label =
-          data.corroborated === null
-            ? data.label
-            : data.corroborated
-              ? `Answer, verbatim from its sources, corroborated by ${data.support || 1} other source${data.support === 1 ? "" : "s"}:`
-              : `Answer, verbatim from the top source <span class="plain">(not corroborated)</span>:`;
-        const icon = data.corroborated ? "#i-check" : "#i-quote";
-        return `<div class="answer">
-    <p class="answer-label"><svg><use href="${icon}"/></svg><span>${label}</span></p>
-    <p class="answer-sentence"><span class="sweep${reducedMotion ? "" : " go"}">${esc(data.answer)}${citeLinks(data.cites)}</span></p>
-  </div>`;
-      }
-      function liveNoteHTML(data) {
-        const bits = [];
-        if (data.liveFrom)
-          bits.push(`Live from ${esc(data.liveFrom)} in your browser.`);
-        if (data.demo)
-          bits.push(
-            `<strong>Sample output</strong> in qany format. The sentences are examples. The binary quotes live pages.`,
-          );
-        bits.push(
-          `Full live run (Brave + Marginalia + Wikipedia): <code>${esc(commandFor(data.raw))}</code>`,
-        );
-        return `<p class="note"><span>${bits.join(" ")}</span></p>`;
-      }
-      function setOutput(html, wire) {
-        const apply = () => {
-          output.innerHTML = html;
-          if (wire) wire();
-        };
-        if (document.startViewTransition && !reducedMotion)
-          document.startViewTransition(apply);
-        else apply();
-      }
-      function renderSearch(data) {
-        setOutput(
-          `
-    <div class="out-head">
-      <h3 class="out-title">${esc(data.raw)}</h3>
-      <div class="out-actions">
-        ${data.answer ? `<button type="button" class="btn btn-ghost btn-mini" id="copyAnswer"><svg><use href="#i-copy"/></svg><span>Copy answer</span></button>` : ""}
-      </div>
-    </div>
-    ${data.answer ? answerHTML(data) : ""}
-    ${resultsHTML(data.results)}
-    ${liveNoteHTML(data)}`,
-          () => wireOutputActions(data),
-        );
-      }
-      function renderFetch(data) {
-        setOutput(
-          `
-    <div class="out-head">
-      <h3 class="out-title">${esc(data.title || data.raw)}</h3>
-      <div class="out-actions">
-        <button type="button" class="btn btn-ghost btn-mini" id="copyFetch"><svg><use href="#i-copy"/></svg><span>Copy text</span></button>
-      </div>
-    </div>
-    <pre class="fetch-text">${esc(data.text)}</pre>
-    ${data.truncated ? `<p class="note"><span>Truncated here. The binary prints up to 20,000 characters: <code>${esc(commandFor(data.raw))}</code></span></p>` : ""}
-    ${liveNoteHTML(data)}`,
-          () => wireOutputActions(data),
-        );
-      }
-      function renderError(data) {
-        setOutput(
-          `
-    <div class="error-box" style="display:grid;gap:var(--s3)">
-      <p class="answer-label" style="margin:0"><svg><use href="#i-alert"/></svg><span>${esc(data.title)}</span></p>
-      <p style="margin:0;color:var(--ink-2)">${data.body}</p>
-      <div style="display:flex;gap:var(--s2);flex-wrap:wrap">
-        <button type="button" class="btn btn-ghost btn-mini" id="copyCmd"><svg><use href="#i-copy"/></svg><span>Copy the terminal command</span></button>
-        ${data.retryDemo ? `<button type="button" class="btn btn-ghost btn-mini" id="retryDemo">Show a labelled sample instead</button>` : ""}
-      </div>
-    </div>`,
-          () => wireOutputActions(data),
-        );
-      }
-      function wireOutputActions(data) {
-        const cc = $("#copyCmd", output);
-        if (cc)
-          cc.addEventListener("click", () =>
-            copyText(commandFor(data.raw), cc),
-          );
-        const ca = $("#copyAnswer", output);
-        if (ca)
-          ca.addEventListener("click", () =>
-            copyText(
-              data.answer +
-                "\n\n" +
-                data.results
-                  .map((r, i) => `[${i + 1}] ${r.title}: ${r.url}`)
-                  .join("\n"),
-              ca,
-            ),
-          );
-        const cf = $("#copyFetch", output);
-        if (cf) cf.addEventListener("click", () => copyText(data.text, cf));
-        const rd = $("#retryDemo", output);
-        if (rd)
-          rd.addEventListener("click", () =>
-            run(data.raw, { forceDemo: true }),
-          );
-      }
-
-      async function liveWikiSearch(query) {
-        const u =
-          "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&format=json&origin=*&gsrsearch=" +
-          encodeURIComponent(query);
-        const res = await fetch(u);
-        if (!res.ok) throw new Error("wiki " + res.status);
-        const json = await res.json();
-        const pages = Object.values(json?.query?.pages || {}).sort(
-          (a, b) => a.index - b.index,
-        );
-        return pages.map((p) => ({
-          title: p.title,
-          url:
-            "https://en.wikipedia.org/wiki/" +
-            encodeURIComponent(p.title.replace(/ /g, "_")),
-          snippet: truncW((p.extract || "").replace(/\s+/g, " ").trim(), 280),
-          extract: (p.extract || "").replace(/\s+/g, " ").trim(),
-        }));
-      }
-      function wikiAnswer(results, query) {
-        const top = results[0];
-        if (!top) return null;
-        const sents = top.extract.match(/[^.!?]+[.!?]+/g) || [];
-        const terms = query
-          .toLowerCase()
-          .split(/\W+/)
-          .filter((w) => w.length >= 5);
-        const scored = sents
-          .map((s) => ({
-            s: s.trim(),
-            n: terms.filter((t) => s.toLowerCase().includes(t)).length,
-          }))
-          .filter((x) => x.s.length >= 35);
-        scored.sort((a, b) => b.n - a.n);
-        const best = scored[0]?.s || truncW(top.extract, 300);
-        if (!best) return null;
-        const salient = best
-          .toLowerCase()
-          .split(/\W+/)
-          .filter((w) => w.length >= 5 && !terms.includes(w));
-        const secondText = (results[1]?.extract || "").toLowerCase();
-        const support =
-          salient.length >= 2 &&
-          secondText &&
-          salient.filter((t) => secondText.includes(t)).length >=
-            Math.max(2, salient.length / 2)
-            ? 1
-            : 0;
-        const cites = support ? [1, 2] : [1];
-        return {
-          answer: best,
-          corroborated: !!support,
-          support,
-          cites,
-          label: null,
-        };
-      }
-      function htmlToText(html, baseUrl) {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        doc
-          .querySelectorAll(
-            "script,style,head,nav,header,footer,noscript,svg,form,button,iframe,select,dialog",
-          )
-          .forEach((el) => el.remove());
-        const region =
-          doc.querySelector("main") ||
-          (doc.querySelectorAll("article").length <= 2
-            ? doc.querySelector("article")
-            : doc.body) ||
-          doc.body;
-        const text = (region.innerText || region.textContent || "")
-          .replace(/[ \t]+/g, " ")
-          .replace(/\n{3,}/g, "\n\n")
-          .trim();
-        return { title: doc.title || "", text };
-      }
-      async function fetchT(url, ms = 6000) {
-        const ctl = new AbortController();
-        const t = setTimeout(() => ctl.abort(), ms);
-        try {
-          return await fetch(url, { signal: ctl.signal });
-        } finally {
-          clearTimeout(t);
-        }
-      }
-      async function liveFetch(rawUrl) {
-        const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl;
-        const res = await fetchT(url);
-        if (!res.ok) throw new Error("fetch " + res.status);
-        const html = await res.text();
-        if (!/<(html|body)[\s>]/i.test(html.slice(0, 4096)))
-          return { title: "", text: html.slice(0, 20000) };
-        const out = htmlToText(html, url);
-        return { ...out, text: out.text.slice(0, 20000) };
-      }
-      async function waybackFetch(rawUrl) {
-        const url = /^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl;
-        const avail = await (
-          await fetchT(
-            "https://archive.org/wayback/available?url=" +
-              encodeURIComponent(url),
-          )
-        ).json();
-        const ts = avail?.archived_snapshots?.closest?.timestamp;
-        if (!ts) throw new Error("no snapshot");
-        const res = await fetchT(`https://web.archive.org/web/${ts}id_/${url}`);
-        if (!res.ok) throw new Error("snapshot " + res.status);
-        const out = htmlToText(await res.text(), url);
-        return { ...out, text: out.text.slice(0, 20000), viaWayback: true };
-      }
-
-      const SAMPLES = [
-        {
-          match: (q) => /yazidi/i.test(q),
-          mode: "search",
-          data: (raw) => ({
-            raw,
-            demo: true,
-            corroborated: true,
-            support: 1,
-            answer:
-              "Yazidi faith originated in northern Iraq, centred on the shrine of Lalish and the villages around Mount Sinjar.",
-            cites: [1, 2],
-            results: [
-              {
-                title: "Yazidis",
-                url: "https://en.wikipedia.org/wiki/Yazidis",
-                snippet:
-                  "Ethnoreligious group originating in northern Mesopotamia; beliefs centred on Lalish and Mount Sinjar.",
-              },
-              {
-                title: "Yazidi",
-                url: "https://www.britannica.com/topic/Yazidi",
-                snippet:
-                  "Members of an ethno-religious community in northern Iraq and Syria.",
-              },
-            ],
-          }),
-        },
-        {
-          match: (q) =>
-            /zig/i.test(q) &&
-            /\bhttp\b/i.test(q) &&
-            !looksLikeUrl(q) &&
-            !/\d+\.\d+/.test(q),
-          mode: "docs",
-          data: (raw) => ({
-            raw,
-            demo: true,
-            corroborated: null,
-            label: "Docs, latest version, verbatim from ziglang.org:",
-            answer:
-              "Create a client with std.http.Client, then call fetch with a .location URL and a response writer to read the body.",
-            cites: [1],
-            results: [
-              {
-                title: "HTTP client: Zig Learn",
-                url: "https://ziglang.org/learn/http-client/",
-                snippet:
-                  "std.http.Client: fetch, headers, redirects & response writers.",
-              },
-              {
-                title: "std.http.Client: Zig standard library",
-                url: "https://ziglang.org/documentation/master/std/std/http/Client.zig",
-                snippet:
-                  "Reference for the HTTP client in the standard library.",
-              },
-            ],
-          }),
-        },
-        {
-          match: (q) => /github\.com\/ziglang\/zig/i.test(q),
-          mode: "fetch",
-          data: (raw) => ({
-            raw,
-            demo: true,
-            title: "github.com/ziglang/zig: README (sample)",
-            text: "# ziglang/zig\n\nZig is a general-purpose programming language and toolchain for maintaining robust, optimal and reusable software.\n\nZig focuses on: debugging, performance, safety, multitarget support & C interop, with no hidden control flow, no preprocessor & no garbage collection.\n\n… [sample truncated. The binary prints the full README]",
-            truncated: true,
-          }),
-        },
-      ];
-      const sampleFor = (q, mode) =>
-        SAMPLES.find(
-          (s) =>
-            s.match(q) &&
-            (s.mode === modeFor(q) || (mode !== "auto" && s.mode === mode)),
-        );
-
-      let runToken = 0;
-      async function run(raw, opts = {}) {
-        const q = (raw ?? input.value).trim();
-        if (!q) {
-          input.focus();
-          return;
-        }
-        const token = ++runToken;
-        const stale = () => token !== runToken;
-        const mode = modeFor(q);
-        pushHistory(q);
-        setOutput(skeletonHTML());
-        setBusy(true);
-        const sample = sampleFor(q, forcedMode);
-        try {
-          if (mode === "search") {
-            if (!opts.forceDemo && navigator.onLine) {
-              try {
-                const results = await liveWikiSearch(
-                  q.replace(/^(search)\s+/i, ""),
-                );
-                if (stale()) return;
-                if (results.length) {
-                  const a = wikiAnswer(results, q);
-                  renderSearch({
-                    raw: q,
-                    mode,
-                    results,
-                    liveFrom: "Wikipedia",
-                    ...(a || {}),
-                  });
-                  return;
-                }
-              } catch {}
-            }
-            if (stale()) return;
-            if (sample) {
-              renderSearch({ ...sample.data(q), mode });
-              return;
-            }
-            renderError({
-              raw: q,
-              title: "No results. Every reachable source came back empty.",
-              body: `The browser demo can reach Wikipedia. Brave and Marginalia need the binary. Run <code>qany ${esc(q)}</code> in a terminal for the full federated search.`,
-              retryDemo: false,
-            });
-          } else if (mode === "docs") {
-            const version = (q.match(/\d+\.\d+(?:\.\d+)?/) || [])[0];
-            if (!opts.forceDemo && navigator.onLine && !version) {
-              const eco = (q
-                .toLowerCase()
-                .match(/^(docs?\s+)?(zig|python|rust|go|typescript|mdn)/) ||
-                [])[2];
-              const host = {
-                zig: "ziglang.org",
-                python: "docs.python.org",
-                rust: "doc.rust-lang.org",
-                go: "pkg.go.dev",
-                typescript: "typescriptlang.org",
-                mdn: "developer.mozilla.org",
-              }[eco];
-              if (host) {
-                try {
-                  const res = await fetch(`https://${host}/llms-full.txt`);
-                  if (res.ok) {
-                    const text = await res.text();
-                    const topic = q.replace(
-                      /^(docs?\s+)?(zig|python|rust|go|typescript|mdn)\s+/i,
-                      "",
-                    );
-                    const terms = topic
-                      .toLowerCase()
-                      .split(/\W+/)
-                      .filter((w) => w.length >= 3);
-                    const sents =
-                      text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) || [];
-                    const hit = sents
-                      .map((s) => ({
-                        s: s.trim(),
-                        n: terms.filter((t) => s.toLowerCase().includes(t))
-                          .length,
-                      }))
-                      .filter((x) => x.n > 0 && x.s.length >= 35)
-                      .sort((a, b) => b.n - a.n)[0];
-                    if (stale()) return;
-                    if (hit) {
-                      renderSearch({
-                        raw: q,
-                        mode,
-                        demo: false,
-                        liveFrom: `${host}/llms-full.txt`,
-                        corroborated: null,
-                        label: `Docs, latest version, verbatim from https://${host}/llms-full.txt:`,
-                        answer: hit.s,
-                        cites: [1],
-                        results: [
-                          {
-                            title: `${host}: llms-full.txt`,
-                            url: `https://${host}/llms-full.txt`,
-                            snippet: truncW(hit.s, 280),
-                          },
-                        ],
-                      });
-                      return;
-                    }
-                  }
-                } catch {}
-              }
-            }
-            if (stale()) return;
-            if (sample) {
-              renderSearch({ ...sample.data(q), mode });
-              return;
-            }
-            renderError({
-              raw: q,
-              title: "Docs source unreachable from the browser.",
-              body: `${version ? `Version ${esc(version)} requested: the binary targets that exact version and will not substitute latest. ` : ""}The binary probes official <code>llms-full.txt</code> files and boosts /latest/ URLs. Browsers cannot read them because of CORS. Run <code>qany ${esc(q.startsWith("docs") ? q : "docs " + q)}</code> in a terminal.`,
-              retryDemo: !!sample,
-            });
-          } else {
-            if (!opts.forceDemo && navigator.onLine) {
-              try {
-                const page = await liveFetch(q);
-                if (stale()) return;
-                if (page.text.trim()) {
-                  renderFetch({
-                    raw: q,
-                    mode,
-                    title: page.title || q,
-                    text: page.text,
-                    truncated: page.text.length >= 19990,
-                    liveFrom: hostOf(q),
-                  });
-                  return;
-                }
-              } catch {
-                try {
-                  const page = await waybackFetch(q);
-                  if (stale()) return;
-                  if (page.text.trim()) {
-                    renderFetch({
-                      raw: q,
-                      mode,
-                      title: page.title || q,
-                      text: page.text,
-                      truncated: page.text.length >= 19990,
-                      liveFrom: "Wayback Machine snapshot",
-                    });
-                    return;
-                  }
-                } catch {}
-              }
-            }
-            if (stale()) return;
-            if (sample) {
-              renderFetch({ ...sample.data(q), mode });
-              return;
-            }
-            renderError({
-              raw: q,
-              title: "Could not fetch that page from the browser.",
-              body: `Most sites block cross-origin reads & no snapshot was reachable either. The binary fetches the page and falls back to the Wayback Machine: <code>qany ${esc(q)}</code>`,
-              retryDemo: true,
-            });
-          }
-        } finally {
-          if (!stale()) setBusy(false);
-        }
-      }
-      form.addEventListener("submit", (e) => {
-        e.preventDefault();
-        run();
-      });
-      $$("[data-fill]").forEach((b) =>
-        b.addEventListener("click", () => {
-          input.value = b.dataset.fill;
-          if (b.dataset.modeForce) setForcedMode(b.dataset.modeForce);
-          updateRoute();
-          $("#try").scrollIntoView({
-            behavior: reducedMotion ? "auto" : "smooth",
-            block: "center",
-          });
-          setTimeout(
-            () => input.focus({ preventScroll: true }),
-            reducedMotion ? 0 : 350,
-          );
-          run(b.dataset.fill);
-        }),
-      );
       $$("[data-copy]").forEach((b) =>
         b.addEventListener("click", () => copyText(b.dataset.copy, b)),
       );
@@ -2527,16 +1519,6 @@ zig build-exe -O ReleaseSafe src/main.zig -femit-bin=qany</pre>
           copyBtn.dataset.copy = b.dataset.cmd;
         });
       });
-      $("#heroTry").addEventListener("click", () => {
-        const gui = $("#try");
-        gui.classList.add("attn");
-        setTimeout(() => gui.classList.remove("attn"), 1800);
-        setTimeout(
-          () => input.focus({ preventScroll: true }),
-          reducedMotion ? 0 : 400,
-        );
-      });
-      updateRoute();
     </script>
   </body>
 </html>
