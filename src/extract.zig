@@ -956,6 +956,31 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                             if (!cand_not) score -= 6.0;
                         }
                     }
+                    if (terms.len >= 3) {
+                        var tail_missing: usize = 0;
+                        for (terms[terms.len - 2 ..], 0..) |t, j| {
+                            const ti = terms.len - 2 + j;
+                            if (t.len < 4) continue;
+                            if (ti < term_hit_flags.len and !term_hit_flags[ti]) tail_missing += 1;
+                        }
+                        const per_missing: f32 = if (cand_has_digit) 1.5 else 3.0;
+                        score -= @as(f32, @floatFromInt(tail_missing)) * per_missing;
+                    }
+                    {
+                        var has_aux2 = false;
+                        var commas2: usize = 0;
+                        var ti7: usize = 0;
+                        while (util.nextTok(disp, &ti7)) |tk| {
+                            if (util.inList(&.{ "is", "are", "was", "were", "has", "have", "had", "be", "been", "am", "can", "will", "would" }, tk.tok)) has_aux2 = true;
+                        }
+                        for (disp) |ch| {
+                            if (ch == ',') commas2 += 1;
+                        }
+                        var dt = util.trim(disp);
+                        if (dt.len > 0 and dt[dt.len - 1] == '.') dt = dt[0 .. dt.len - 1];
+                        const tail_year = dt.len >= 4 and util.allDigits(dt[dt.len - 4 ..]) and (dt.len == 4 or dt[dt.len - 5] == ' ');
+                        if (!has_aux2 and !pat_found and !causal_found and (commas2 >= 3 or tail_year)) score -= 4.0;
+                    }
                     if (pat_found) score += 2.0;
                     if (want_date and year_tok) {
                         var ev_hit = false;
