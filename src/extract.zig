@@ -7,6 +7,10 @@ pub fn isStop(w: []const u8) bool {
     return util.inList(&stopwords, w);
 }
 pub const lt_intent_words = [_][]const u8{ "child", "children", "kids", "kid", "example", "examples", "today", "quickly", "briefly", "happen", "happened", "occur", "occurred", "occurs", "have", "has", "had", "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost", "work", "works" };
+pub const shape_words = [_][]const u8{ "explanation", "explain", "explained", "simply", "simple", "easily", "overview", "summary", "according", "science", "scientifically", "way", "ways", "evidence", "meaning", "definition", "detail", "details" };
+pub fn isShapeWord(w: []const u8) bool {
+    return util.inList(&lt_intent_words, w) or util.inList(&shape_words, w);
+}
 pub const distinct_exclude = [_][]const u8{ "systematic", "review", "evidence", "study", "studies", "research", "analysis", "effect", "effects", "benefit", "benefits", "result", "results" };
 pub fn isDistinctTerm(t: []const u8) bool {
     if (t.len < 4 and !util.anyDigit(t)) return false;
@@ -208,6 +212,27 @@ pub fn endsWithOrdSuffix(t: []const u8) bool {
 }
 pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: f32, min_hits_req: usize, is_snip: bool, why_how: bool, need_digit: bool, recent_year: u32, current_val: bool, date_ask: bool, max_ver: [3]u32) ?Sent {
     var text = text_in;
+    if (std.mem.indexOfScalar(u8, text, '[') != null) {
+        var cleaned: List(u8) = .empty;
+        var ci: usize = 0;
+        while (ci < text.len) {
+            if (text[ci] == '[' and ci + 1 < text.len and ci > 0 and text[ci - 1] == '.') {
+                var cj = ci + 1;
+                var ok = true;
+                while (cj < text.len and cj - ci <= 14 and text[cj] != ']') : (cj += 1) {
+                    const ch = text[cj];
+                    if (!util.isAlnum(ch) and ch != ' ' and ch != ',' and ch != '.') ok = false;
+                }
+                if (ok and cj < text.len and text[cj] == ']' and cj > ci + 1) {
+                    ci = cj + 1;
+                    continue;
+                }
+            }
+            cleaned.append(util.g_alloc, text[ci]) catch break;
+            ci += 1;
+        }
+        if (cleaned.items.len > 0) text = cleaned.items;
+    }
     if (is_snip) {
         const t = util.trim(text);
         if (t.len > 0 and t[t.len - 1] != '.' and t[t.len - 1] != '!' and t[t.len - 1] != '?') {
@@ -922,6 +947,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     if (util.inList(&.{ "tall", "high", "long", "far", "old", "much", "many", "big", "heavy", "fast", "deep", "wide", "large", "price", "cost" }, lt)) last_term_ok = true;
                 }
                 if (!last_term_ok and why_how and causal_found and hits >= 1) last_term_ok = true;
+                if (!last_term_ok and hits >= min_hits_req and terms.len >= 2 and isShapeWord(terms[terms.len - 1])) last_term_ok = true;
                 var last2_ok = false;
                 if (terms.len >= 2 and hits >= 2) {
                     const li = terms.len - 1;
@@ -938,10 +964,43 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         if (termHit(cand, t) != null or fuzzyTermHit(cand, t) != null) distinct_hit += 1;
                     }
                     if (distinct_total >= 2 and distinct_hit == 0) distinct_ok = false;
+                    if (distinct_total >= 3 and distinct_hit < 3) {
+                        const la = terms[terms.len - 2];
+                        const lb = terms[terms.len - 1];
+                        const ha = termHit(cand, la) != null or fuzzyTermHit(cand, la) != null;
+                        const hb = termHit(cand, lb) != null or fuzzyTermHit(cand, lb) != null;
+                        if (!ha and !hb and isDistinctTerm(la) and isDistinctTerm(lb) and !isShapeWord(la) and !isShapeWord(lb)) distinct_ok = false;
+                    }
                 }
                 if (hits > 0 and distinct_ok and fav_ok and (!want_won_year or won_ok) and last_term_ok and proper_ok and version_ok and diff_ok and !sup_neg and !reach_neg and !invented_neg and !stale_neg and (!need_digit or digit_ok) and (hits >= min_hits_req or (terms.len == 2 and hits == 1 and pat_found) or (terms.len == 2 and hits == 1 and causal_found) or (hits >= 1 and hits + 1 >= min_hits_req and min_hits_req <= 2 and strong_pat_found) or (why_how and causal_found and hits >= 1 and terms.len >= 2 and terms.len <= 6) or (won_ok and hits >= 2) or (last2_ok and hits + 1 >= min_hits_req)) and !boilerplate and !restate and !is_question) {
                     const has_digit = cand_has_digit;
-                    if (has_digit and need_digit) score += 1.5;
+                    if (has_digit and need_digit) {
+                        score += 1.5;
+                        var di8: usize = 0;
+                        var tidx: usize = 0;
+                        var last_d: usize = std.math.maxInt(usize);
+                        var last_t: usize = std.math.maxInt(usize);
+                        var digit_near_term = false;
+                        while (util.nextTok(cand, &di8)) |tk| {
+                            const isdig = util.anyDigit(tk.tok);
+                            var isterm = false;
+                            if (!isdig) {
+                                for (terms) |t| {
+                                    if (util.eqlCi(tk.tok, t) or nearWord(tk.tok, t)) isterm = true;
+                                }
+                            }
+                            if (isdig) {
+                                if (last_t != std.math.maxInt(usize) and tidx - last_t <= 2) digit_near_term = true;
+                                last_d = tidx;
+                            }
+                            if (isterm) {
+                                if (last_d != std.math.maxInt(usize) and tidx - last_d <= 2) digit_near_term = true;
+                                last_t = tidx;
+                            }
+                            tidx += 1;
+                        }
+                        if (digit_near_term) score += 2.0;
+                    }
                     if (date_ask and !year_tok) score -= 4.0;
                     {
                         const query_not = util.anyInList(terms, &.{"not"});
@@ -960,7 +1019,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         var tail_missing: usize = 0;
                         for (terms[terms.len - 2 ..], 0..) |t, j| {
                             const ti = terms.len - 2 + j;
-                            if (t.len < 4) continue;
+                            if (t.len < 4 or isShapeWord(t)) continue;
                             if (ti < term_hit_flags.len and !term_hit_flags[ti]) tail_missing += 1;
                         }
                         const per_missing: f32 = if (cand_has_digit) 1.5 else 3.0;
@@ -979,7 +1038,14 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         var dt = util.trim(disp);
                         if (dt.len > 0 and dt[dt.len - 1] == '.') dt = dt[0 .. dt.len - 1];
                         const tail_year = dt.len >= 4 and util.allDigits(dt[dt.len - 4 ..]) and (dt.len == 4 or dt[dt.len - 5] == ' ');
-                        if (!has_aux2 and !pat_found and !causal_found and (commas2 >= 3 or tail_year)) score -= 4.0;
+                        var temporal_open = false;
+                        {
+                            var vi2: usize = 0;
+                            if (util.nextTok(disp, &vi2)) |tk| {
+                                if (util.eqlCi(tk.tok, "today") or util.eqlCi(tk.tok, "today's") or util.eqlCi(tk.tok, "tonight") or util.eqlCi(tk.tok, "tonight's") or util.eqlCi(tk.tok, "now") or util.eqlCi(tk.tok, "currently")) temporal_open = true;
+                            }
+                        }
+                        if (!has_aux2 and !pat_found and !causal_found and (commas2 >= 3 or tail_year or temporal_open)) score -= 4.0;
                     }
                     if (pat_found) score += 2.0;
                     if (want_date and year_tok) {
