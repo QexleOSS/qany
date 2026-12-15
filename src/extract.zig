@@ -2,7 +2,7 @@ const std = @import("std");
 const List = std.ArrayList;
 const util = @import("util.zig");
 
-pub const stopwords = [_][]const u8{ "a", "an", "the", "of", "how", "what", "where", "when", "why", "who", "which", "whose", "whom", "did", "does", "do", "is", "are", "was", "were", "to", "in", "on", "for", "from", "with", "and", "or", "be", "been", "it", "its", "this", "that", "can", "i", "you", "me", "my", "about", "tell", "give", "please", "search", "find", "at", "by", "up", "we", "us", "vs", "no", "am", "as", "if", "so", "explained", "explain", "simply", "easily" };
+pub const stopwords = [_][]const u8{ "a", "an", "the", "of", "how", "what", "where", "when", "why", "who", "which", "whose", "whom", "did", "does", "do", "is", "are", "was", "were", "to", "in", "on", "for", "from", "with", "and", "or", "be", "been", "it", "its", "this", "that", "can", "i", "you", "me", "my", "about", "tell", "give", "please", "search", "find", "at", "by", "up", "we", "us", "vs", "no", "am", "as", "if", "so", "explained", "explain", "simply", "easily", "i'm", "im", "i've", "i'll", "let's" };
 pub fn isStop(w: []const u8) bool {
     return util.inList(&stopwords, w);
 }
@@ -612,7 +612,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                 var strong_pat_found = false;
                 if (util.containsAnyCi(cand, &.{ " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for" })) strong_pat_found = true;
                 var causal_found = false;
-                if (util.containsAnyCi(cand, &.{ " occurs when", " because ", " due to ", " caused by", " install", " missing", " leads to" })) causal_found = true;
+                if (util.containsAnyCi(cand, &.{ " occurs when", " because ", " due to ", " caused by", " install", " missing", " leads to", " as a result of", " results in" })) causal_found = true;
                 var sup_neg = false;
                 {
                     var has_sup = false;
