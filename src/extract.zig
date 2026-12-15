@@ -236,6 +236,14 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                             if (termHit(frag, t) != null) merge = true;
                         }
                     }
+                    if (!merge) {
+                        const ftrim = util.trim(frag);
+                        if (ftrim.len > 0 and ftrim[0] == '/') {
+                            var ni = i + 1;
+                            while (ni < text.len and (text[ni] == ' ' or text[ni] == '\t')) ni += 1;
+                            if (ni < text.len and text[ni] == '/') merge = true;
+                        }
+                    }
                 }
             }
             if (!merge) start = i + 1;
@@ -243,11 +251,11 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
             continue;
         }
         if ((c == '.' or c == '!' or c == '?') and (i + 1 >= text.len or text[i + 1] == ' ' or text[i + 1] == '\n') and !(c == '.' and isAbbrevDot(text, i))) {
-            const cand = util.trim(text[start .. i + 1]);
+            var cand = util.trim(text[start .. i + 1]);
             var disp = cand;
             if (std.mem.lastIndexOfScalar(u8, cand, '\n')) |nl| {
                 const tail = util.trim(cand[nl + 1 ..]);
-                if (tail.len >= 35) disp = tail;
+                if (tail.len >= 35 and tail.len > 0 and ((tail[0] >= 'A' and tail[0] <= 'Z') or (tail[0] >= '0' and tail[0] <= '9') or tail[0] == '"')) disp = tail;
             }
             var tail_weak = false;
             if (disp.len < cand.len) {
@@ -263,6 +271,23 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     const lt = terms[terms.len - 1];
                     if (lastTermMissing(disp, lt)) tail_weak = true;
                 }
+            }
+            if (std.mem.indexOf(u8, disp, "//") != null) {
+                var cleaned: List(u8) = .empty;
+                var lit = std.mem.splitScalar(u8, disp, '\n');
+                var first_line = true;
+                while (lit.next()) |line| {
+                    if (!first_line) cleaned.append(util.g_alloc, '\n') catch {};
+                    first_line = false;
+                    var l = util.trim(line);
+                    if (std.mem.startsWith(u8, l, "//")) {
+                        l = util.trim(l[2..]);
+                        if (l.len > 0 and (l[0] == '/' or l[0] == '!')) l = util.trim(l[1..]);
+                    }
+                    cleaned.appendSlice(util.g_alloc, l) catch {};
+                }
+                disp = cleaned.items;
+                cand = cleaned.items;
             }
             const len = i + 1 - start;
             if (len >= 35 and len <= 420) {
