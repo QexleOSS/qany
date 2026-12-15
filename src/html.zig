@@ -110,6 +110,10 @@ pub fn htmlToText(html: []const u8) ![]const u8 {
     var in_pre = false;
     while (i < html.len) {
         const c = html[i];
+        if (c == 0xC2 and i + 1 < html.len and html[i + 1] == 0xB6) {
+            i += 2;
+            continue;
+        }
         if (c == '<') {
             if (std.mem.startsWith(u8, html[i..], "<!--")) {
                 if (std.mem.indexOf(u8, html[i..], "-->")) |j| {
@@ -275,7 +279,7 @@ pub fn stripCitations(text: []const u8) ![]const u8 {
         if (text[i] == '[') {
             var j = i + 1;
             var any_digit = false;
-            while (j < text.len and ((text[j] >= '0' and text[j] <= '9') or text[j] == ',' or text[j] == ' ')) {
+            while (j < text.len and ((text[j] >= '0' and text[j] <= '9') or text[j] == ',' or text[j] == ' ' or text[j] == '.')) {
                 if (text[j] >= '0' and text[j] <= '9') any_digit = true;
                 j += 1;
             }
