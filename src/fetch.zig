@@ -113,7 +113,7 @@ pub const ParallelSlot = struct {
 fn parallelWorker(slot: *ParallelSlot) void {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     const alloc = arena.allocator();
-    var client: std.http.Client = .{ .allocator = alloc, .io = util.g_client.io };
+    const client = &util.g_client;
     switch (slot.kind) {
         .fetch => {
             if (g_hook) |h| {
@@ -168,6 +168,14 @@ pub fn fetchMany(slots: []ParallelSlot) void {
         } else |_| {
             parallelWorker(slot);
         }
+    }
+}
+
+pub fn waitOne(slot: *ParallelSlot) void {
+    var waited: u64 = 0;
+    while (waited < FETCH_TIMEOUT_MS) : (waited += 2) {
+        if (slot.done.load(.acquire)) return;
+        std.Io.sleep(util.g_client.io, .{ .nanoseconds = 2_000_000 }, .awake) catch {};
     }
 }
 
