@@ -1175,8 +1175,8 @@ pub fn sharedLongTokens(a: []const u8, b: []const u8) usize {
         var dup = false;
         var j: usize = 0;
         while (util.nextTok(a, &j)) |tb| {
-            if (util.eqlCi(tb.tok, w)) dup = true;
             if (tb.start >= ta.start) break;
+            if (util.eqlCi(tb.tok, w)) dup = true;
         }
         if (dup) continue;
         var k: usize = 0;
