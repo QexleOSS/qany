@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+### Added
+
+- Terminal output styling (bold headers/titles, dim hosts/URLs/citations) when stdout is a TTY; off when piped, with `NO_COLOR`, or with `TERM=dumb`, so piped output stays plain.
+
+### Changed
+
+- Search sources, fetched result pages, and Brave redirects load in parallel. Completion polling tightens from 10 ms to 2 ms.
+- Large-page scanning speeds up: `indexOfCi` anchors on a needle byte, and sentence scoring skips zero-hit candidates early.
+- The landing page demo widget is gone, replaced by a demo-unavailable note in the hero.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
