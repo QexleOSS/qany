@@ -24,8 +24,15 @@ pub fn queryTermsMax(query: []const u8, max_terms: usize) ![][]const u8 {
     while (i < query.len and terms.items.len < max_terms) {
         while (i < query.len and !util.isAlnum(query[i]) and query[i] < 0x80 and query[i] != '\'' and query[i] != '-') i += 1;
         const start = i;
-        while (i < query.len and (util.isAlnum(query[i]) or query[i] >= 0x80 or query[i] == '\'' or query[i] == '-')) i += 1;
-        if (i - start < 2) continue;
+        while (i < query.len) {
+            const ch = query[i];
+            if (util.isAlnum(ch) or ch >= 0x80 or ch == '\'' or ch == '-') {
+                i += 1;
+            } else if (ch == '.' and i > start and i + 1 < query.len and query[i - 1] >= '0' and query[i - 1] <= '9' and query[i + 1] >= '0' and query[i + 1] <= '9') {
+                i += 1;
+            } else break;
+        }
+        if (i - start < 2 and !(i - start == 1 and query[start] >= '0' and query[start] <= '9')) continue;
         const w = util.trim(query[start..i]);
         if (isStop(w)) continue;
         var dup = false;
@@ -373,7 +380,32 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     }
                 }
                 var boilerplate = tail_weak;
-                if (util.containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to" })) boilerplate = true;
+                if (util.containsAnyCi(disp, &.{ "view source", "jump to content", "printable version", "page information", "what links here", "related changes", "min read", "add us on", "subscribe", "cookie", "retrieved from", "↑", "click above", "click here", "watch this video", "wikimedia commons has media", "has media related to", "this page's", "this page’s", "step-by-step guide", "complete guide", "ultimate guide", "comprehensive guide", "in-depth guide", "common misconception", "misconception that", "common explanations include", "popular misconception", "it is a myth that", "historiography of", "modern historical debate", "historical debate around", "debate around the causes", "subject of controversy", "subject of debate", "prefer to speak of", "prefer to call", "often prefer to", "choose to call it", "this article", "this tutorial", "this guide", "my guide", "my tutorial", "this post explains", "go through this", "is a list of", "while researching ", "you may realize", "you may notice", "you may wonder", "this article will", "this guide will", "everything you need to know", "the good news is", "don't miss", "do not miss", "never miss", "provides an important update", "provides a useful summary", "this collection of original", "learning how to", "we will explore", "we'll explore", "we’ll explore", "you now know", "this is my understanding", "isn't just about", "isn’t just about", "is not just about", "is a very important part of", "ask question asked", "is a common task in" })) boilerplate = true;
+                if (!boilerplate) {
+                    var want_digit = false;
+                    for (terms) |t| {
+                        if (t.len <= 2 and util.allDigits(t)) want_digit = true;
+                    }
+                    if (want_digit) {
+                        var pos: usize = 0;
+                        while (util.indexOfCi(cand, "type ", pos)) |m| {
+                            const j = m + 5;
+                            var dig: usize = 0;
+                            while (j + dig < cand.len and cand[j + dig] >= '0' and cand[j + dig] <= '9') dig += 1;
+                            if (dig >= 1 and dig <= 2) {
+                                const other = cand[j .. j + dig];
+                                var known = false;
+                                for (terms) |t| {
+                                    if (util.eqlCi(t, other)) known = true;
+                                }
+                                if (!known) boilerplate = true;
+                            }
+                            pos = m + 5;
+                        }
+                        if (util.containsCi(cand, "t1d") and !util.inList(terms, "1")) boilerplate = true;
+                        if (util.containsCi(cand, "t2d") and !util.inList(terms, "2")) boilerplate = true;
+                    }
+                }
                 if (!boilerplate and why_how) {
                     if (util.indexOfCi(cand, " because ", 0)) |bp2| {
                         const pre = cand[0..bp2];
@@ -490,7 +522,16 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         if (util.eqlCi(first_tok, t0) or nearWord(first_tok, t0) or (first_tok.len >= 5 and t0.len >= 5 and util.startsWithCi(first_tok, t0[0..5]))) restate = true;
                     }
                 }
-                if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete " })) boilerplate = true;
+                if (!boilerplate and disp.len > 3 and disp[0] >= '0' and disp[0] <= '9') {
+                    var ni3: usize = 0;
+                    while (ni3 < disp.len and ni3 < 4 and disp[ni3] >= '0' and disp[ni3] <= '9') ni3 += 1;
+                    if (ni3 < disp.len and disp[ni3] == '.') {
+                        var ai = ni3 + 1;
+                        while (ai < disp.len and (disp[ai] == ' ' or disp[ai] >= 0x80)) ai += 1;
+                        if (ai < disp.len and disp[ai] >= 'A' and disp[ai] <= 'Z' and maxYearIn(disp[0..@min(disp.len, 70)]) > 0 and util.containsCi(disp[0..@min(disp.len, 70)], " - ")) boilerplate = true;
+                    }
+                }
+                if (util.startsWithAnyCi(disp, &.{ "To understand ", "To learn ", "In this article", "This article ", "In this tutorial", "In this guide", "This guide ", "In this post", "This post ", "We compare ", "We look at ", "We have written ", "We explain ", "Here are ", "Here is ", "Here, ", "Shows ", "Read a ", "Read the ", "Read ", "Compare ", "Explore ", "Discover ", "Check the ", "Learn how ", "Learn to ", "Learn the ", "Learn who ", "Learn what ", "Learn why ", "Learn when ", "Learn about ", "Let's ", "Let’s ", "Let us ", "Below is ", "Below are ", "The following is ", "The following are ", "The following table ", "The following chart ", "The following list ", "Also check out ", "Check out ", "Contents ", "Test your ", "Take the Quiz", "Complete ", "The complete ", "Your complete ", "See the ", "See how ", "See why ", "See when ", "We will explore ", "We'll explore ", "We’ll explore " })) boilerplate = true;
                 if (!boilerplate) {
                     if (std.mem.indexOf(u8, disp, ": ")) |colon| {
                         if (colon <= 45) {
@@ -527,7 +568,7 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                     if (disp.len > 0 and disp[0] == '"') boilerplate = true;
                 }
                 const is_question = std.mem.indexOfScalar(u8, cand, '?') != null;
-                const pat_found = util.containsAnyCi(cand, &.{ " is a ", " is an ", " is the ", " been the ", " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for" });
+                const pat_found = util.containsAnyCi(cand, &.{ " is a ", " is an ", " is the ", " been the ", " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for", " was built", " was founded", " was opened", " was completed", " was constructed", " was released", " was born", " was published", " was established", " was created", " was formed", "built the", "built in", "built from", "founded in", "opened in", "completed in", "released in", "published in", "born in" });
                 var strong_pat_found = false;
                 if (util.containsAnyCi(cand, &.{ " refers to", " defined as", " known as", " originated", " indigenous to ", " founded", " written by", " credited with", " stands for", " stand for" })) strong_pat_found = true;
                 var causal_found = false;
@@ -872,6 +913,34 @@ pub fn bestSentences(text_in: []const u8, terms: []const []const u8, doc_bonus: 
                         }
                     }
                     if (pat_found) score += 2.0;
+                    if (want_date and year_tok) {
+                        var ev_hit = false;
+                        for ([_][]const u8{ "built", "founded", "opened", "completed", "constructed", "released", "published", "born", "established", "formed", "created" }) |ev| {
+                            if (ev_hit) break;
+                            var epos: usize = 0;
+                            while (util.indexOfCi(cand, ev, epos)) |m| {
+                                const ws = if (m > 45) m - 45 else 0;
+                                const we = @min(cand.len, m + ev.len + 45);
+                                var ypos: usize = we;
+                                var yi = ws;
+                                while (yi + 4 <= we) : (yi += 1) {
+                                    if (cand[yi] >= '0' and cand[yi] <= '9' and cand[yi + 1] >= '0' and cand[yi + 1] <= '9' and cand[yi + 2] >= '0' and cand[yi + 2] <= '9' and cand[yi + 3] >= '0' and cand[yi + 3] <= '9' and (yi == 0 or !(cand[yi - 1] >= '0' and cand[yi - 1] <= '9')) and (yi + 4 >= cand.len or !(cand[yi + 4] >= '0' and cand[yi + 4] <= '9'))) {
+                                        const yv = std.fmt.parseInt(u32, cand[yi .. yi + 4], 10) catch 0;
+                                        if (yv >= 1000 and yv <= 2099) {
+                                            ypos = yi;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (ypos < we and (terms.len == 0 or termHit(cand[0..ypos], terms[0]) != null or fuzzyTermHit(cand[0..ypos], terms[0]) != null)) {
+                                    ev_hit = true;
+                                    break;
+                                }
+                                epos = m + ev.len;
+                            }
+                        }
+                        if (ev_hit) score += 3.0;
+                    }
                     if (strong_pat_found and hits == 1) score += 2.0;
                     if (won_ok and hits <= 2) score += 2.0;
                     {
