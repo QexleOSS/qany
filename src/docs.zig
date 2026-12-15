@@ -10,11 +10,21 @@ pub fn isLocalizedFirstLabel(host: []const u8) bool {
 pub fn isCommunityHost(host: []const u8) bool {
     return util.startsWithAnyCi(host, &.{ "users.", "forum.", "community.", "discuss.", "blog." });
 }
+pub fn hostIsEco(host: []const u8, eco: []const u8) bool {
+    if (util.eqlCi(host, eco)) return true;
+    if (host.len <= eco.len + 1) return false;
+    return host[host.len - eco.len - 1] == '.' and util.eqlCi(host[host.len - eco.len ..], eco);
+}
 pub fn ecoHostOk(host: []const u8, eco: []const u8) bool {
-    return util.containsCi(host, eco) and !isLocalizedSubdomain(host, eco) and !isCommunityHost(host);
+    return hostIsEco(host, eco) and !isLocalizedSubdomain(host, eco) and !isCommunityHost(host);
 }
 pub fn isDocsishUrl(url: []const u8) bool {
-    return util.startsWithCi(util.hostOf(url), "docs.") or util.indexOfCi(url, "/docs/", 0) != null or util.indexOfCi(url, "/documentation/", 0) != null;
+    const h = util.hostOf(url);
+    var it = std.mem.splitScalar(u8, h, '.');
+    while (it.next()) |lab| {
+        if (util.eqlCi(lab, "docs")) return true;
+    }
+    return util.indexOfCi(url, "/docs/", 0) != null or util.indexOfCi(url, "/documentation/", 0) != null;
 }
 pub fn hostHasEcoName(host: []const u8, name: []const u8) bool {
     var it = std.mem.splitScalar(u8, host, '.');
@@ -147,7 +157,15 @@ pub fn adjustDocsScores(results: *List(util.Res), query: []const u8, eco: ?[]con
         if (util.inList(&loc_codes, pfx[0..seg_end])) r.score *= 0.5;
         if (eco) |e| {
             if (isLocalizedSubdomain(h, e)) r.score *= 0.05;
-            if (util.containsCi(h, e)) r.score *= 4.0;
+            if (hostIsEco(h, e)) {
+                var topical = false;
+                var qi: usize = 0;
+                while (util.nextTok(query, &qi)) |tk| {
+                    if (tk.tok.len < 4 or util.containsCi(e, tk.tok)) continue;
+                    if (util.containsCi(r.title, tk.tok) or util.containsCi(r.url, tk.tok)) topical = true;
+                }
+                if (isDocsishUrl(r.url) or topical) r.score *= 4.0;
+            }
         }
     }
 }
