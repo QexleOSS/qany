@@ -161,7 +161,17 @@ pub fn urlishToken(s0: []const u8) []const u8 {
     while (s.len > 0 and (s[0] == '"' or s[0] == '\'' or s[0] == '(' or s[0] == '<' or s[0] == '[')) s = s[1..];
     while (s.len > 0) {
         const c = s[s.len - 1];
-        if (c == '"' or c == '\'' or c == ')' or c == '>' or c == ']' or c == '.' or c == ',' or c == ';') s = s[0 .. s.len - 1] else break;
+        var strip = c == '"' or c == '\'' or c == '>' or c == '.' or c == ',' or c == ';';
+        if (c == ')' or c == ']') {
+            const open_ch: u8 = if (c == ')') '(' else '[';
+            var open: usize = 0;
+            var close: usize = 0;
+            for (s) |ch| {
+                if (ch == open_ch) open += 1 else if (ch == c) close += 1;
+            }
+            strip = close > open;
+        }
+        if (strip) s = s[0 .. s.len - 1] else break;
     }
     return s;
 }
@@ -232,6 +242,7 @@ pub fn addResult(list: *List(util.Res), title: []const u8, url: []const u8, snip
 }
 pub fn cleanSnippet(raw_html: []const u8) ![]const u8 {
     var txt = try html.stripInline(raw_html);
+    if (std.mem.indexOfScalar(u8, txt, '&') != null) txt = try html.stripInline(txt);
     const head_n = @min(txt.len, 40);
     if (util.indexOfCi(txt, " ago ", 0)) |m| {
         if (m <= head_n) {
