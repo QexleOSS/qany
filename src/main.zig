@@ -418,7 +418,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                 const txt = try util.collapseWs(e.text);
                 var dup = false;
                 for (printed.items) |p| {
-                    if (std.mem.eql(u8, p, txt)) dup = true;
+                    if (std.mem.eql(u8, p, txt) or util.containsCi(txt, p) or util.containsCi(p, txt)) dup = true;
                 }
                 if (dup) continue;
                 try printed.append(util.g_alloc, txt);
