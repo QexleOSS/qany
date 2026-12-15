@@ -32,7 +32,8 @@ pub fn inferEcoHost(results: *List(util.Res), name: []const u8) ?[]const u8 {
     var best_score: f32 = 0;
     for (results.items) |r| {
         var h = util.hostOf(r.url);
-        if (!hostHasEcoName(h, name) or isLocalizedFirstLabel(h) or isCommunityHost(h)) continue;
+        const first_lab = h[0..(std.mem.indexOfScalar(u8, h, '.') orelse h.len)];
+        if (!hostHasEcoName(h, name) or isLocalizedFirstLabel(h) or isCommunityHost(h) or util.eqlCi(first_lab, "legacy")) continue;
         if (util.startsWithCi(h, "www.")) h = h[4..];
         var total: f32 = 0;
         for (results.items) |r2| {
@@ -100,10 +101,31 @@ pub fn isLocalizedSubdomain(host: []const u8, eco: []const u8) bool {
     if (host.len <= eco.len + 1 or !std.mem.endsWith(u8, host, eco) or host[host.len - eco.len - 1] != '.') return false;
     return util.inList(&loc_codes, host[0 .. host.len - eco.len - 1]);
 }
+pub fn urlVersionSegment(url: []const u8) ?[]const u8 {
+    const after = util.urlNoScheme(url);
+    const slash = std.mem.indexOfScalar(u8, after, '/') orelse return null;
+    var it = std.mem.splitScalar(u8, after[slash + 1 ..], '/');
+    while (it.next()) |seg| {
+        var s = util.trim(seg);
+        if (s.len > 1 and (s[0] == 'v' or s[0] == 'V')) s = s[1..];
+        if (s.len == 0 or s.len > 12) continue;
+        var ok = true;
+        var any_digit = false;
+        for (s) |ch| {
+            if (ch >= '0' and ch <= '9') any_digit = true else if (ch != '.') {
+                ok = false;
+                break;
+            }
+        }
+        if (ok and any_digit and s[s.len - 1] != '.') return seg;
+    }
+    return null;
+}
 pub fn adjustDocsScores(results: *List(util.Res), query: []const u8, eco: ?[]const u8) void {
     const req_version = util.extractVersion(query);
     for (results.items) |*r| {
         const h = util.hostOf(r.url);
+        if (util.startsWithCi(h, "legacy.")) r.score *= 0.25;
         if (util.containsCi(h, "docs.") or util.startsWithCi(h, "docs") or util.indexOfCi(r.url, "/docs/", 0) != null or util.indexOfCi(r.url, "/documentation/", 0) != null) r.score *= 1.6;
         if (req_version) |v| {
             if (urlHasVersion(r.url, v)) {
