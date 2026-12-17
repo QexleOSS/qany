@@ -6,7 +6,7 @@ pub const UA = "qany/1.0 (+personal CLI search; keyless web)";
 pub const ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 pub const GH_JSON = "application/vnd.github+json";
 
-pub var g_alloc: std.mem.Allocator = undefined;
+pub threadlocal var g_alloc: std.mem.Allocator = undefined;
 pub var g_client: std.http.Client = undefined;
 pub var g_marg_key: []const u8 = "";
 pub var g_last_fetch_status: u32 = 0;

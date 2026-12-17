@@ -85,8 +85,19 @@ fn applyFetched(slot: *fetch.ParallelSlot, parser: *const fn ([]const u8, *List(
     }
     return @backingInt(st);
 }
-fn braveWorker(body: []const u8, results: *List(util.Res)) void {
-    sources.parseBrave(body, results) catch {};
+fn braveWorker(body: []const u8, out_results: *List(util.Res)) void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    util.g_alloc = arena.allocator();
+    sources.parseBrave(body, out_results) catch {};
+}
+fn postProcessPage(slot: *fetch.ParallelSlot) void {
+    const st = slot.status orelse return;
+    if (!fetch.statusOk(st) or slot.body.len == 0) return;
+    if (pageFromBody(slot.body)) |p| {
+        slot.page_title = p.title;
+        slot.page_text = p.text;
+        slot.page_ok = true;
+    }
 }
 fn slotBody(slot: *fetch.ParallelSlot) ?[]const u8 {
     const st = slot.status orelse return null;
@@ -201,14 +212,18 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     fetch.fetchMany(slots[0..nslots]);
     fetch.waitOne(&slots[i_brave]);
     var brave_th: ?std.Thread = null;
+    var brave_res: List(util.Res) = .empty;
     if (slots[i_brave].status) |st| {
         if (fetch.statusOk(st) and slots[i_brave].body.len > 0) {
             util.g_any_ok.store(true, .release);
-            brave_th = std.Thread.spawn(.{}, braveWorker, .{ slots[i_brave].body, &results }) catch null;
+            brave_th = std.Thread.spawn(.{}, braveWorker, .{ slots[i_brave].body, &brave_res }) catch null;
         }
     }
     fetch.waitMany(slots[0..nslots]);
-    if (brave_th) |th| th.join() else _ = applyFetched(&slots[i_brave], sources.parseBrave, &results);
+    if (brave_th) |th| {
+        th.join();
+        for (brave_res.items) |br| try results.append(util.g_alloc, br);
+    } else _ = applyFetched(&slots[i_brave], sources.parseBrave, &results);
     {
         const before = results.items.len;
         const lite_200 = applyFetched(&slots[i_lite], sources.parseDDG, &results) == 200;
@@ -427,20 +442,19 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                             probed_urls[probe_n] = probed;
                             probe_n += 1;
                         }
-                        var probe_slots: [4]fetch.ParallelSlot = undefined;
-                        for (probed_urls[0..probe_n], 0..) |u, pi| probe_slots[pi] = .{ .url = u, .extra = &accept_extra };
-                        fetch.fetchMany(probe_slots[0..probe_n]);
-                        fetch.waitMany(probe_slots[0..probe_n]);
+                        const probe_slots = try util.g_alloc.alloc(fetch.ParallelSlot, probe_n);
+                        for (probed_urls[0..probe_n], 0..) |u, pi| probe_slots[pi] = .{ .url = u, .extra = &accept_extra, .post_process = postProcessPage };
+                        fetch.fetchMany(probe_slots);
                         for (probed_urls[0..probe_n], 0..) |probed, pi| {
+                            fetch.waitOneMs(&probe_slots[pi], 3_000);
                             const st = probe_slots[pi].status orelse continue;
                             util.g_last_fetch_status = @backingInt(st);
                             if (fetch.statusOk(st)) util.g_any_ok.store(true, .release);
-                            if (!fetch.statusOk(st) or probe_slots[pi].body.len == 0) continue;
-                            const page = pageFromBody(probe_slots[pi].body) orelse continue;
-                            if (page.text.len <= 200) continue;
+                            if (!probe_slots[pi].page_ok) continue;
+                            if (probe_slots[pi].page_text.len <= 200) continue;
                             var term_hits: usize = 0;
                             for (terms) |t| {
-                                if (util.containsCi(page.text, t)) term_hits += 1;
+                                if (util.containsCi(probe_slots[pi].page_text, t)) term_hits += 1;
                             }
                             if (term_hits >= 2 or (terms.len < 2 and term_hits >= 1)) {
                                 var front2: List(util.Res) = .empty;
@@ -518,12 +532,12 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             fetched += 1;
             do_fetch[idx] = true;
             slot_of_idx[idx] = npage_slots;
-            page_slots[npage_slots] = .{ .url = r.url, .extra = &accept_extra };
+            page_slots[npage_slots] = .{ .url = r.url, .extra = &accept_extra, .post_process = postProcessPage };
             npage_slots += 1;
         }
     }
     fetch.fetchMany(page_slots[0..npage_slots]);
-    fetch.waitMany(page_slots[0..npage_slots]);
+    fetch.waitManyMs(page_slots[0..npage_slots], 4_000);
     for (results.items[0..pool], 0..) |r, idx| {
         var page_text: ?[]const u8 = null;
         if (do_fetch[idx]) {
@@ -533,10 +547,8 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                     util.g_last_fetch_status = @backingInt(st);
                     if (fetch.statusOk(st)) {
                         util.g_any_ok.store(true, .release);
-                        if (slot.body.len > 0) {
-                            if (pageFromBody(slot.body)) |p| {
-                                if (p.text.len > 20) page_text = p.text;
-                            }
+                        if (slot.page_ok and slot.page_text.len > 20) {
+                            page_text = slot.page_text;
                         }
                     }
                 }
@@ -771,26 +783,9 @@ fn truncateCharsLines(text: []const u8, max: usize) []const u8 {
     return text[0..cut];
 }
 
-fn maybeNotifyUpdate(init: std.process.Init) void {
-    if (std.mem.eql(u8, util.BUILD_VERSION, "dev")) return;
-    if (init.environ_map.get("CI") != null) return;
-    if (init.environ_map.get("QANY_NO_UPDATE_CHECK")) |v| {
-        if (v.len > 0 and !util.eqlCi(v, "0") and !util.eqlCi(v, "false")) return;
-    }
-    const io = init.io;
-    if (!(std.Io.File.stderr().isTty(io) catch false)) return;
-
-    const exe_path = std.process.executablePathAlloc(io, util.g_alloc) catch return;
-    const now_s: i128 = @divTrunc(std.Io.Clock.now(.real, io).nanoseconds, 1_000_000_000);
-    if (std.Io.Dir.openFileAbsolute(io, exe_path, .{})) |f| {
-        defer f.close(io);
-        if (f.stat(io)) |st| {
-            const mt_s: i128 = @divTrunc(st.mtime.nanoseconds, 1_000_000_000);
-            if (mt_s > 0 and mt_s <= now_s and now_s - mt_s < 86_400) return;
-            f.setTimestampsNow(io) catch {};
-        } else |_| {}
-    } else |_| {}
-
+fn updateCheckWorker(io: std.Io) void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    util.g_alloc = arena.allocator();
     const rel = fetch.getAccept("https://api.github.com/repos/QexleOSS/qany/releases/latest", util.GH_JSON) catch return;
     if (!fetch.statusOk(rel.status)) return;
     const tag = util.jsonField(rel.body, "tag_name") orelse return;
@@ -799,6 +794,29 @@ fn maybeNotifyUpdate(init: std.process.Init) void {
     var ew = std.Io.File.Writer.init(.stderr(), io, &ebuf);
     ew.interface.print("qany: {s} available. Update with npm i -g @qexle/qany@latest or by re-running install.sh/install.ps1\n", .{util.trim(tag)}) catch {};
     ew.interface.flush() catch {};
+}
+
+fn maybeNotifyUpdate(init: std.process.Init) ?std.Thread {
+    if (std.mem.eql(u8, util.BUILD_VERSION, "dev")) return null;
+    if (init.environ_map.get("CI") != null) return null;
+    if (init.environ_map.get("QANY_NO_UPDATE_CHECK")) |v| {
+        if (v.len > 0 and !util.eqlCi(v, "0") and !util.eqlCi(v, "false")) return null;
+    }
+    const io = init.io;
+    if (!(std.Io.File.stderr().isTty(io) catch false)) return null;
+
+    const exe_path = std.process.executablePathAlloc(io, util.g_alloc) catch return null;
+    const now_s: i128 = @divTrunc(std.Io.Clock.now(.real, io).nanoseconds, 1_000_000_000);
+    if (std.Io.Dir.openFileAbsolute(io, exe_path, .{})) |f| {
+        defer f.close(io);
+        if (f.stat(io)) |st| {
+            const mt_s: i128 = @divTrunc(st.mtime.nanoseconds, 1_000_000_000);
+            if (mt_s > 0 and mt_s <= now_s and now_s - mt_s < 86_400) return null;
+            f.setTimestampsNow(io) catch {};
+        } else |_| {}
+    } else |_| {}
+
+    return std.Thread.spawn(.{}, updateCheckWorker, .{io}) catch null;
 }
 
 fn run(init: std.process.Init) !u8 {
@@ -815,7 +833,8 @@ fn run(init: std.process.Init) !u8 {
         const dumb = if (init.environ_map.get("TERM")) |t| util.eqlCi(t, "dumb") else false;
         g_color = init.environ_map.get("NO_COLOR") == null and !dumb and (std.Io.File.stdout().isTty(io) catch false);
     }
-    maybeNotifyUpdate(init);
+    const update_th = maybeNotifyUpdate(init);
+    defer if (update_th) |th| th.join();
 
     var out = std.Io.Writer.Allocating.init(util.g_alloc);
     const all_args = try init.minimal.args.toSlice(util.g_alloc);

@@ -6,16 +6,61 @@ const util = @import("util.zig");
 
 pub fn githubReadme(owner: []const u8, repo: []const u8) ?[]const u8 {
     const api = std.fmt.allocPrint(util.g_alloc, "https://api.github.com/repos/{s}/{s}", .{ owner, repo }) catch return null;
+    const raw_main = std.fmt.allocPrint(util.g_alloc, "https://raw.githubusercontent.com/{s}/{s}/main/README.md", .{ owner, repo }) catch return null;
+    const raw_master = std.fmt.allocPrint(util.g_alloc, "https://raw.githubusercontent.com/{s}/{s}/master/README.md", .{ owner, repo }) catch return null;
+    const gh_hdr = [_]std.http.Header{.{ .name = "Accept", .value = util.GH_JSON }};
+    const acc_hdr = [_]std.http.Header{.{ .name = "Accept", .value = util.ACCEPT }};
+    const init_slots = util.g_alloc.alloc(fetch.ParallelSlot, 3) catch return null;
+    init_slots[0] = .{ .url = api, .extra = &gh_hdr };
+    init_slots[1] = .{ .url = raw_main, .extra = &acc_hdr };
+    init_slots[2] = .{ .url = raw_master, .extra = &acc_hdr };
+    fetch.fetchMany(init_slots);
+    fetch.waitOne(&init_slots[0]);
     var branch: []const u8 = "main";
-    if ((fetch.getAccept(api, util.GH_JSON) catch null)) |f| {
-        if (fetch.statusOk(f.status)) {
-            if (util.jsonField(f.body, "default_branch")) |b| branch = b;
+    if (init_slots[0].status) |st| {
+        if (fetch.statusOk(st)) {
+            util.g_any_ok.store(true, .release);
+            if (util.jsonField(init_slots[0].body, "default_branch")) |b| branch = b;
         }
     }
-    for ([_][]const u8{ "README.md", "readme.md", "README.rst", "README.txt", "README" }) |name| {
+    var tried_readme_md = false;
+    if (std.mem.eql(u8, branch, "main")) {
+        tried_readme_md = true;
+        fetch.waitOne(&init_slots[1]);
+        if (init_slots[1].status) |st| {
+            if (fetch.statusOk(st) and init_slots[1].body.len > 10) {
+                util.g_any_ok.store(true, .release);
+                return init_slots[1].body;
+            }
+        }
+    } else if (std.mem.eql(u8, branch, "master")) {
+        tried_readme_md = true;
+        fetch.waitOne(&init_slots[2]);
+        if (init_slots[2].status) |st| {
+            if (fetch.statusOk(st) and init_slots[2].body.len > 10) {
+                util.g_any_ok.store(true, .release);
+                return init_slots[2].body;
+            }
+        }
+    }
+    const all_names = [_][]const u8{ "README.md", "readme.md", "README.rst", "README.txt", "README" };
+    const names = if (tried_readme_md) all_names[1..] else all_names[0..];
+    const slots = util.g_alloc.alloc(fetch.ParallelSlot, names.len) catch return null;
+    var n: usize = 0;
+    for (names) |name| {
         const raw = std.fmt.allocPrint(util.g_alloc, "https://raw.githubusercontent.com/{s}/{s}/{s}/{s}", .{ owner, repo, branch, name }) catch continue;
-        const f = fetch.get(raw) catch continue;
-        if (fetch.statusOk(f.status) and f.body.len > 10) return f.body;
+        slots[n] = .{ .url = raw, .extra = &acc_hdr };
+        n += 1;
+    }
+    fetch.fetchMany(slots[0..n]);
+    for (slots[0..n]) |*s| {
+        fetch.waitOne(s);
+        if (s.status) |st| {
+            if (fetch.statusOk(st) and s.body.len > 10) {
+                util.g_any_ok.store(true, .release);
+                return s.body;
+            }
+        }
     }
     return null;
 }
@@ -65,7 +110,23 @@ pub fn redditFetch(url: []const u8) ?[]const u8 {
         break :blk if (util.eqlCi(h, "redd.it") and segs.len > 0) segs[0] else null;
     }) orelse return null;
     const api = std.fmt.allocPrint(util.g_alloc, "https://arctic-shift.photon-reddit.com/api/posts/ids?ids={s}&fields=id,title,selftext,author,subreddit,num_comments", .{id}) catch return null;
-    const pf_body = getBodyRetry(api, 3) orelse return null;
+    const tree_url = std.fmt.allocPrint(util.g_alloc, "https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=t3_{s}&limit=500", .{id}) catch return null;
+    const acc_hdr = [_]std.http.Header{.{ .name = "Accept", .value = util.ACCEPT }};
+    const rslots = util.g_alloc.alloc(fetch.ParallelSlot, 2) catch return null;
+    rslots[0] = .{ .url = api, .extra = &acc_hdr };
+    rslots[1] = .{ .url = tree_url, .extra = &acc_hdr };
+    fetch.fetchMany(rslots);
+    fetch.waitOne(&rslots[0]);
+    const pf_body = blk: {
+        if (rslots[0].status) |st| {
+            if (fetch.statusOk(st)) {
+                util.g_any_ok.store(true, .release);
+                break :blk rslots[0].body;
+            }
+        }
+        std.Io.sleep(util.g_client.io, .{ .nanoseconds = 500_000_000 }, .awake) catch {};
+        break :blk getBodyRetry(api, 2) orelse return null;
+    };
     const title = util.jsonField(pf_body, "title") orelse return null;
     var out: List(u8) = .empty;
     out.appendSlice(util.g_alloc, "# ") catch return null;
@@ -83,17 +144,19 @@ pub fn redditFetch(url: []const u8) ?[]const u8 {
             out.append(util.g_alloc, '\n') catch return null;
         }
     }
-    const tree_url = std.fmt.allocPrint(util.g_alloc, "https://arctic-shift.photon-reddit.com/api/comments/tree?link_id=t3_{s}&limit=500", .{id}) catch return out.items;
     var cf_opt: ?fetch.Fetched = null;
-    var tn: usize = 0;
-    while (tn < 2) : (tn += 1) {
-        if ((fetch.get(tree_url) catch null)) |cf| {
-            if (fetch.statusOk(cf.status)) {
-                cf_opt = cf;
-                break;
-            }
+    fetch.waitOne(&rslots[1]);
+    if (rslots[1].status) |st| {
+        if (fetch.statusOk(st)) {
+            util.g_any_ok.store(true, .release);
+            cf_opt = .{ .status = st, .body = rslots[1].body };
         }
-        if (tn + 1 < 2) std.Io.sleep(util.g_client.io, .{ .nanoseconds = 500_000_000 }, .awake) catch {};
+    }
+    if (cf_opt == null) {
+        std.Io.sleep(util.g_client.io, .{ .nanoseconds = 500_000_000 }, .awake) catch {};
+        if ((fetch.get(tree_url) catch null)) |cf| {
+            if (fetch.statusOk(cf.status)) cf_opt = cf;
+        }
     }
     if (cf_opt) |cf| {
         {
