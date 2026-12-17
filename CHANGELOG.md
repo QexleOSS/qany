@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file. We follow [
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+### Added
+
+- Versioned docs queries whose matching-version results miss the topic probe up to two other official results with a version segment rewritten to the requested version & front the first fetched page that carries the topic.
+
+### Changed
+
+- Fetch waits block on I/O events; the 2 ms polling loop is gone. Parallel workers use thread-local arenas, fetched result pages parse inside their fetch worker & the GitHub update check runs on a background thread during the query.
+- Search page fetches share a 4-second wait budget; docs `llms.txt` and URL-probe fetches wait 3 seconds per slot.
+- GitHub README lookups prefetch the repo API & raw `main`/`master` READMEs in parallel and try fallback names together. Reddit archive post & comment lookups fetch together.
+- Sentence scanning cuts repeated scans: lowercase text, token lists & static prefix/substring sets replace case-insensitive searches & candidates exit at the first failed gate. PDF inflation preallocates its buffer & skips image, font-file & cross-reference streams.
+- Docs answers drop the ecosystem name from scored terms (`zig` in `docs zig comptime`) and official pages drop the requested version too; hit bars count the remaining terms. A page whose title or URL carries every leading term needs one hit.
+- Ecosystem inference accepts host labels & title tokens that extend a 5+ letter ecosystem name; exact host-name matches score 1.5x.
+
+### Fixed
+
+- Official-host checks reject foreign-locale URL paths (`ziglang.org/ko/...`) unless the query names the locale; those results score a twentieth, down from half.
+- Numbered list markers (`1.`, `12.`) at a line start or after a colon do not split sentences.
+- Terminator-less snippets get a final period when they are a single sentence under 220 characters that ends on a word, carries no dangling stopword and has no trailing punctuation or ellipsis.
+- Bullet-prefixed candidates (`- `, `• `), double-dot endings & `summary:`/`abstract:` intros leading with guide or how-to phrasing do not answer.
+- Meta lead-ins (`In this chapter`, `As shown below`, `For more details`, `Description: `) & call-to-action phrases (`leave a comment`, `read our guide`, `let us know`) do not answer. Contrast & sequence starters (`However,`, `Furthermore,`, `Additionally,`, `Once installed,`) lose 2.5 points.
+- The Wayback fallback runs for HTML bodies; short PDF & plain-text responses skip it.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added
@@ -193,7 +217,8 @@ All notable changes to this project will be documented in this file. We follow [
 
 - Packaging in `.github/workflows/release.yml` uses `zip -qr` for Windows targets.
 
-[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/QexleOSS/qany/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/QexleOSS/qany/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/QexleOSS/qany/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/QexleOSS/qany/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/QexleOSS/qany/compare/v0.3.1...v0.4.0
