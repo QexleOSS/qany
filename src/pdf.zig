@@ -41,7 +41,8 @@ pub fn pdfInflate(raw: []const u8, win: []u8) ?[]const u8 {
     var fr = std.Io.Reader.fixed(raw);
     var dec = std.compress.flate.Decompress.init(&fr, .zlib, win);
     var out: List(u8) = .empty;
-    var buf: [8192]u8 = undefined;
+    out.ensureTotalCapacity(util.g_alloc, @min(raw.len *| 3, 262_144)) catch {};
+    var buf: [32768]u8 = undefined;
     while (true) {
         const n = dec.reader.readSliceShort(&buf) catch {
             return if (out.items.len > 0) out.items else null;
@@ -489,10 +490,13 @@ pub fn pdfToText(body: []const u8) ?[]const u8 {
                 if (!is_ref and lv > 0 and raw_start + lv <= es_abs) raw_end = raw_start + @as(usize, @intCast(lv));
             }
             var data: ?[]const u8 = null;
-            if (std.mem.indexOf(u8, dict, "FlateDecode") != null) {
-                data = pdfInflate(body[raw_start..raw_end], win);
-            } else if (std.mem.indexOf(u8, dict, "/Filter") == null) {
-                data = body[raw_start..raw_end];
+            const skip_stream = std.mem.indexOf(u8, dict, "/Image") != null or std.mem.indexOf(u8, dict, "FontFile") != null or std.mem.indexOf(u8, dict, "/XRef") != null;
+            if (!skip_stream) {
+                if (std.mem.indexOf(u8, dict, "FlateDecode") != null) {
+                    data = pdfInflate(body[raw_start..raw_end], win);
+                } else if (std.mem.indexOf(u8, dict, "/Filter") == null) {
+                    data = body[raw_start..raw_end];
+                }
             }
             streams.append(util.g_alloc, .{ .obj = num, .dict = dict, .data = data }) catch {};
             objects.put(num, dict) catch {};
@@ -847,6 +851,7 @@ pub fn pdfToText(body: []const u8) ?[]const u8 {
     }
     if (util.trim(sink.out.items).len == 0) return null;
     var cleaned: List(u8) = .empty;
+    cleaned.ensureTotalCapacity(util.g_alloc, sink.out.items.len) catch {};
     var wrote_any = false;
     var blank_between = false;
     var ls: usize = 0;

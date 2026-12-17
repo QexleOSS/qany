@@ -15,8 +15,34 @@ pub fn hostIsEco(host: []const u8, eco: []const u8) bool {
     if (host.len <= eco.len + 1) return false;
     return host[host.len - eco.len - 1] == '.' and util.eqlCi(host[host.len - eco.len ..], eco);
 }
+pub fn queryIsAscii(query: []const u8) bool {
+    for (query) |c| {
+        if (c >= 0x80) return false;
+    }
+    return true;
+}
+pub fn urlLocalePrefix(url: []const u8) ?[]const u8 {
+    const after = util.urlNoScheme(url);
+    const slash = std.mem.indexOfScalar(u8, after, '/') orelse return null;
+    const pfx = after[slash + 1 ..];
+    const seg_end = std.mem.indexOfScalar(u8, pfx, '/') orelse pfx.len;
+    const seg = pfx[0..seg_end];
+    return if (util.inList(&loc_codes, seg)) seg else null;
+}
+pub fn isForeignLocalizedUrl(url: []const u8, query: []const u8) bool {
+    if (!queryIsAscii(query)) return false;
+    const loc = urlLocalePrefix(url) orelse return false;
+    var qi: usize = 0;
+    while (util.nextTok(query, &qi)) |tk| {
+        if (util.eqlCi(tk.tok, loc)) return false;
+    }
+    return true;
+}
 pub fn ecoHostOk(host: []const u8, eco: []const u8) bool {
     return hostIsEco(host, eco) and !isLocalizedSubdomain(host, eco) and !isCommunityHost(host);
+}
+pub fn ecoUrlOk(url: []const u8, eco: []const u8, query: []const u8) bool {
+    return ecoHostOk(util.hostOf(url), eco) and !isForeignLocalizedUrl(url, query);
 }
 pub fn isDocsishUrl(url: []const u8) bool {
     const h = util.hostOf(url);
@@ -26,13 +52,22 @@ pub fn isDocsishUrl(url: []const u8) bool {
     }
     return util.indexOfCi(url, "/docs/", 0) != null or util.indexOfCi(url, "/documentation/", 0) != null;
 }
-pub fn hostHasEcoName(host: []const u8, name: []const u8) bool {
+pub fn hostHasEcoNameExact(host: []const u8, name: []const u8) bool {
     var it = std.mem.splitScalar(u8, host, '.');
     while (it.next()) |lab| {
         if (lab.len < name.len or !util.eqlCi(lab[0..name.len], name)) continue;
         var rem = lab[name.len..];
         while (rem.len > 0 and (rem[0] == '-' or rem[0] == '_')) rem = rem[1..];
         if (rem.len == 0 or util.eqlCi(rem, "lang") or util.eqlCi(rem, "js")) return true;
+    }
+    return false;
+}
+pub fn hostHasEcoName(host: []const u8, name: []const u8) bool {
+    if (hostHasEcoNameExact(host, name)) return true;
+    if (name.len < 5) return false;
+    var it = std.mem.splitScalar(u8, host, '.');
+    while (it.next()) |lab| {
+        if (lab.len > name.len and util.eqlCi(lab[0..name.len], name)) return true;
     }
     return false;
 }
@@ -47,7 +82,7 @@ pub fn inferEcoHost(results: *List(util.Res), name: []const u8) ?[]const u8 {
         {
             var ti: usize = 0;
             while (util.nextTok(r.title, &ti)) |tk| {
-                if (util.eqlCi(tk.tok, name)) title_has = true;
+                if (util.eqlCi(tk.tok, name) or (name.len >= 5 and tk.tok.len > name.len and util.eqlCi(tk.tok[0..name.len], name))) title_has = true;
             }
         }
         if (!(hostHasEcoName(h, name) or title_has) or isLocalizedFirstLabel(h) or isCommunityHost(h) or util.eqlCi(first_lab, "legacy")) continue;
@@ -60,6 +95,7 @@ pub fn inferEcoHost(results: *List(util.Res), name: []const u8) ?[]const u8 {
             const docsish = isDocsishUrl(r2.url);
             total += if (docsish) r2.score * 3.0 else r2.score;
         }
+        if (hostHasEcoNameExact(h, name)) total *= 1.5;
         const last_dot = std.mem.lastIndexOfScalar(u8, h, '.') orelse h.len;
         if (std.mem.count(u8, h, ".") >= 2 and h.len - last_dot - 1 == 2) total *= 0.25;
         if (total > best_score) {
@@ -157,13 +193,7 @@ pub fn adjustDocsScores(results: *List(util.Res), query: []const u8, eco: ?[]con
             if (util.containsCi(r.url, "/latest/") or util.containsCi(r.url, "/stable/")) r.score *= 1.15;
             if (hasVersionSegment(r.url)) r.score *= 0.15;
         }
-        const pfx = blk: {
-            const after = util.urlNoScheme(r.url);
-            const slash = std.mem.indexOfScalar(u8, after, '/') orelse break :blk "";
-            break :blk after[slash + 1 ..];
-        };
-        const seg_end = std.mem.indexOfScalar(u8, pfx, '/') orelse pfx.len;
-        if (util.inList(&loc_codes, pfx[0..seg_end])) r.score *= 0.5;
+        if (isForeignLocalizedUrl(r.url, query)) r.score *= 0.05;
         if (eco) |e| {
             if (isLocalizedSubdomain(h, e)) r.score *= 0.05;
             if (hostIsEco(h, e)) {

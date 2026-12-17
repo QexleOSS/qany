@@ -150,14 +150,16 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             }
         }
     }
-    var llms_slots: [2]fetch.ParallelSlot = undefined;
+    var llms_slots: ?[]fetch.ParallelSlot = null;
     var llms_host: ?[]const u8 = null;
     if (mode == .docs and util.extractVersion(query) == null and eco_name != null) {
         if (docsmod.knownEcoHost(eco_name.?)) |kh| {
             llms_host = kh;
-            llms_slots[0] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms-full.txt", .{kh}), .extra = &accept_extra };
-            llms_slots[1] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms.txt", .{kh}), .extra = &accept_extra };
-            fetch.fetchMany(llms_slots[0..2]);
+            const ls = try util.g_alloc.alloc(fetch.ParallelSlot, 2);
+            ls[0] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms-full.txt", .{kh}), .extra = &accept_extra };
+            ls[1] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms.txt", .{kh}), .extra = &accept_extra };
+            fetch.fetchMany(ls);
+            llms_slots = ls;
         }
     }
     var site_url: ?[]const u8 = null;
@@ -316,26 +318,33 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
     var docs_ans_url: []const u8 = "";
     if (mode == .docs and util.extractVersion(query) == null) {
         if (eco) |host| {
-            var probe_slots: [2]fetch.ParallelSlot = undefined;
-            var use: *[2]fetch.ParallelSlot = &probe_slots;
-            if (llms_host != null and util.eqlCi(llms_host.?, host)) {
-                use = &llms_slots;
-                fetch.waitOne(&use[0]);
-                fetch.waitOne(&use[1]);
+            var use: []fetch.ParallelSlot = undefined;
+            if (llms_host != null and llms_slots != null and util.eqlCi(llms_host.?, host)) {
+                use = llms_slots.?;
             } else {
-                probe_slots[0] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms-full.txt", .{host}), .extra = &accept_extra };
-                probe_slots[1] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms.txt", .{host}), .extra = &accept_extra };
-                fetch.fetchMany(probe_slots[0..2]);
-                fetch.waitMany(probe_slots[0..2]);
+                const ps = try util.g_alloc.alloc(fetch.ParallelSlot, 2);
+                ps[0] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms-full.txt", .{host}), .extra = &accept_extra };
+                ps[1] = .{ .url = try std.fmt.allocPrint(util.g_alloc, "https://{s}/llms.txt", .{host}), .extra = &accept_extra };
+                fetch.fetchMany(ps);
+                use = ps;
             }
+            var llms_terms_list: List([]const u8) = .empty;
+            if (eco_name) |en| {
+                for (terms) |t| {
+                    if (!util.eqlCi(t, en)) try llms_terms_list.append(util.g_alloc, t);
+                }
+            }
+            const llms_terms: []const []const u8 = if (llms_terms_list.items.len > 0) llms_terms_list.items else terms;
+            const llms_min_hits: usize = if (llms_terms.len < 2) 1 else @max(2, (llms_terms.len + 1) / 2);
             for ([_][]const u8{ "/llms-full.txt", "/llms.txt" }, 0..) |path, pi| {
                 _ = path;
+                fetch.waitOneMs(&use[pi], 3_000);
                 const u = use[pi].url;
                 const body = slotBody(&use[pi]) orelse continue;
                 if (body.len < 300) continue;
                 const text = body[0..@min(body.len, 2_000_000)];
-                if (extract.bestSentences(text, terms, 2.0, min_hits, false, why_how, need_digit, 0, current_val, date_ask, .{ 0, 0, 0 })) |ds| {
-                    const llms_hits = if (terms.len >= 3) @max(min_hits, terms.len - 1) else min_hits;
+                if (extract.bestSentences(text, llms_terms, 2.0, llms_min_hits, false, why_how, need_digit, 0, current_val, date_ask, .{ 0, 0, 0 })) |ds| {
+                    const llms_hits = if (llms_terms.len >= 3) @max(llms_min_hits, llms_terms.len - 1) else llms_min_hits;
                     if (ds.score > 2.5 and ds.hits >= llms_hits) {
                         docs_ans = ds;
                         docs_ans_url = u;
@@ -367,8 +376,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             var max_ver = [_]u32{ 0, 0, 0 };
             var max_ver_all = [_]u32{ 0, 0, 0 };
             for (results.items) |r| {
-                const rh0 = util.hostOf(r.url);
-                const on_eco = docsmod.ecoHostOk(rh0, e);
+                const on_eco = docsmod.ecoUrlOk(r.url, e, query);
                 for ([_][]const u8{ r.url, r.title, r.snippet }) |s| {
                     const vp = util.versionParts(s);
                     max_ver_all = util.verMax(max_ver_all, vp);
@@ -378,12 +386,11 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             }
             if (req_v == null and (max_ver[0] != 0 or max_ver[1] != 0) and util.verOrd(max_ver, max_ver_all) == .lt) eco_stale = true;
             for (results.items) |r| {
-                const rh = util.hostOf(r.url);
                 var topical = false;
                 if (eco_name) |en| {
                     if (termMatchesUrlOrTitle(r, terms, en)) topical = true;
                 }
-                if (!docsmod.ecoHostOk(rh, e)) {
+                if (!docsmod.ecoUrlOk(r.url, e, query)) {
                     try rest.append(util.g_alloc, r);
                 } else if (req_v) |v| {
                     if (docsmod.urlHasVersion(r.url, v)) {
@@ -459,6 +466,81 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                             if (term_hits >= 2 or (terms.len < 2 and term_hits >= 1)) {
                                 var front2: List(util.Res) = .empty;
                                 try front2.append(util.g_alloc, .{ .title = if (stale.items.len > 0) stale.items[0].title else tier1.items[0].title, .url = probed, .snippet = "", .key = try util.normKey(probed), .score = 1e6 });
+                                try front2.appendSlice(util.g_alloc, results.items);
+                                results.items = front2.items;
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else if (req_v != null and tier2.items.len > 0) {
+                const rv = req_v.?;
+                var last_topic: ?[]const u8 = null;
+                var ti_rev = terms.len;
+                while (ti_rev > 0) {
+                    ti_rev -= 1;
+                    const t = terms[ti_rev];
+                    if (util.eqlCi(t, rv)) continue;
+                    if (eco_name) |en| {
+                        if (util.eqlCi(t, en)) continue;
+                    }
+                    last_topic = t;
+                    break;
+                }
+                var tier0_has_topic = false;
+                if (last_topic) |lt| {
+                    for (tier0.items) |r0| {
+                        if (util.containsCi(util.urlNoScheme(r0.url), lt) or util.containsCi(r0.title, lt) or util.containsCi(r0.snippet, lt)) {
+                            tier0_has_topic = true;
+                            break;
+                        }
+                    }
+                }
+                if (!tier0_has_topic) {
+                    var probed_urls: [2][]const u8 = undefined;
+                    var probed_titles: [2][]const u8 = undefined;
+                    var probe_n: usize = 0;
+                    for (tier2.items) |r2| {
+                        if (probe_n >= 2) break;
+                        const old_seg = docsmod.urlVersionSegment(r2.url) orelse continue;
+                        const needle = std.fmt.allocPrint(util.g_alloc, "/{s}/", .{old_seg}) catch continue;
+                        const np = std.mem.indexOf(u8, r2.url, needle) orelse continue;
+                        const has_v = old_seg.len > 1 and (old_seg[0] == 'v' or old_seg[0] == 'V');
+                        const repl = if (has_v and rv.len > 0 and rv[0] != 'v' and rv[0] != 'V')
+                            std.fmt.allocPrint(util.g_alloc, "/v{s}/", .{rv}) catch continue
+                        else
+                            std.fmt.allocPrint(util.g_alloc, "/{s}/", .{rv}) catch continue;
+                        const probed = std.mem.concat(util.g_alloc, u8, &.{ r2.url[0..np], repl, r2.url[np + needle.len ..] }) catch continue;
+                        if (std.mem.eql(u8, probed, r2.url)) continue;
+                        probed_urls[probe_n] = probed;
+                        probed_titles[probe_n] = r2.title;
+                        probe_n += 1;
+                    }
+                    if (probe_n > 0) {
+                        const probe_slots = try util.g_alloc.alloc(fetch.ParallelSlot, probe_n);
+                        for (probed_urls[0..probe_n], 0..) |u, pi| probe_slots[pi] = .{ .url = u, .extra = &accept_extra, .post_process = postProcessPage };
+                        fetch.fetchMany(probe_slots);
+                        for (probed_urls[0..probe_n], 0..) |probed, pi| {
+                            fetch.waitOneMs(&probe_slots[pi], 3_000);
+                            const st = probe_slots[pi].status orelse continue;
+                            util.g_last_fetch_status = @backingInt(st);
+                            if (fetch.statusOk(st)) util.g_any_ok.store(true, .release);
+                            if (!probe_slots[pi].page_ok) continue;
+                            if (probe_slots[pi].page_text.len <= 200) continue;
+                            var topic_total: usize = 0;
+                            var topic_hits: usize = 0;
+                            for (terms) |t| {
+                                if (util.eqlCi(t, rv)) continue;
+                                if (eco_name) |en| {
+                                    if (util.eqlCi(t, en)) continue;
+                                }
+                                topic_total += 1;
+                                if (util.containsCi(probe_slots[pi].page_text, t)) topic_hits += 1;
+                            }
+                            if (topic_hits >= 2 or (topic_total < 2 and topic_hits >= 1)) {
+                                var front2: List(util.Res) = .empty;
+                                const ptitle = if (probe_slots[pi].page_title.len > 0) probe_slots[pi].page_title else probed_titles[pi];
+                                try front2.append(util.g_alloc, .{ .title = ptitle, .url = probed, .snippet = "", .key = try util.normKey(probed), .score = 1e6 });
                                 try front2.appendSlice(util.g_alloc, results.items);
                                 results.items = front2.items;
                                 break;
@@ -565,8 +647,21 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
             try doc_is_snip.append(util.g_alloc, true);
         }
     }
+    var docs_terms_list: List([]const u8) = .empty;
+    if (mode == .docs and eco_name != null) {
+        const req_v_opt = util.extractVersion(query);
+        for (terms) |t| {
+            if (util.eqlCi(t, eco_name.?)) continue;
+            if (req_v_opt) |rv| {
+                if (util.eqlCi(t, rv)) continue;
+            }
+            try docs_terms_list.append(util.g_alloc, t);
+        }
+    }
+    const docs_terms: []const []const u8 = docs_terms_list.items;
     var best: ?extract.Sent = null;
     var best_relaxed = false;
+    var best_min_hits: usize = min_hits;
     var second: ?extract.Sent = null;
     var per_source: List(extract.Sent) = .empty;
     for (0..2) |pass| {
@@ -574,29 +669,42 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         const docs_relaxed = pass == 1;
         for (doc_texts.items, 0..) |text, di| {
             const ridx = doc_res_idx.items[di];
+            const src_url = results.items[ridx].url;
+            const on_official_docs = if (mode == .docs) (if (eco) |e| docsmod.ecoUrlOk(src_url, e, query) else docsmod.isDocsishUrl(src_url)) else false;
             if (mode == .docs and !eco_stale and !docs_relaxed) {
-                const src_url = results.items[ridx].url;
-                const allowed = if (eco) |e| docsmod.ecoHostOk(util.hostOf(src_url), e) else docsmod.isDocsishUrl(src_url);
-                if (!allowed) continue;
+                if (!on_official_docs) continue;
                 if (util.extractVersion(query)) |rv| {
                     if (docsmod.urlVersionSegment(src_url) != null and !docsmod.urlHasVersion(src_url, rv)) continue;
                 }
             }
-            if (mode == .docs and util.containsCi(results.items[ridx].url, "/src/") and std.mem.endsWith(u8, results.items[ridx].url, ".html")) continue;
+            if (mode == .docs and util.containsCi(src_url, "/src/") and std.mem.endsWith(u8, src_url, ".html")) continue;
+            const use_terms: []const []const u8 = if (on_official_docs and docs_terms.len > 0) docs_terms else terms;
+            var page_min_hits: usize = if (on_official_docs and docs_terms.len > 0) (if (use_terms.len < 2) 1 else @max(2, (use_terms.len + 1) / 2)) else eff_min_hits;
+            if (on_official_docs and use_terms.len >= 2) {
+                var all_prefix_in_ctx = true;
+                const url_ns = util.urlNoScheme(src_url);
+                for (use_terms[0 .. use_terms.len - 1]) |pt| {
+                    if (!util.containsCi(results.items[ridx].title, pt) and !util.containsCi(url_ns, pt)) {
+                        all_prefix_in_ctx = false;
+                        break;
+                    }
+                }
+                if (all_prefix_in_ctx) page_min_hits = 1;
+            }
             const rank_bonus: f32 = if (ridx < 5) @as(f32, @floatFromInt(5 - ridx)) * 0.4 else 0;
             const title_bonus: f32 = blk: {
                 var th: usize = 0;
-                for (terms) |t| {
+                for (use_terms) |t| {
                     if (t.len >= 3 and extract.termHit(results.items[ridx].title, t) != null) th += 1;
                 }
-                break :blk if (terms.len > 0) @as(f32, @floatFromInt(th)) / @as(f32, @floatFromInt(terms.len)) * 1.5 else 0;
+                break :blk if (use_terms.len > 0) @as(f32, @floatFromInt(th)) / @as(f32, @floatFromInt(use_terms.len)) * 1.5 else 0;
             };
             const bonus = rank_bonus + title_bonus - (if (doc_is_snip.items[di]) @as(f32, 0.6) else 0);
-            if (extract.bestSentences(text, terms, bonus, eff_min_hits, doc_is_snip.items[di], why_how, need_digit, recent_year, current_val, date_ask, max_ver_pool)) |s0| {
+            if (extract.bestSentences(text, use_terms, bonus, page_min_hits, doc_is_snip.items[di], why_how, need_digit, recent_year, current_val, date_ask, max_ver_pool)) |s0| {
                 var s = s0;
                 if (s.text.len < 55) continue;
                 s.doc = di;
-                const hits_ok = s.hits >= eff_min_hits or (terms.len == 2 and s.hits == 1 and s.pat) or (s.hits >= 1 and s.hits + 1 >= eff_min_hits and eff_min_hits <= 2 and s.spat) or (why_how and s.hits >= 1 and s.pat) or s.tail or s.won;
+                const hits_ok = s.hits >= page_min_hits or (use_terms.len == 2 and s.hits == 1 and s.pat) or (s.hits >= 1 and s.hits + 1 >= page_min_hits and page_min_hits <= 2 and s.spat) or (why_how and s.hits >= 1 and s.pat) or s.tail or s.won;
                 const score_ok = if (is_research) s.score > 3.5 else s.score > 4.0;
                 if (!score_ok or !hits_ok) continue;
                 if (is_research) {
@@ -613,6 +721,7 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
                     }
                     best = s;
                     best_relaxed = docs_relaxed;
+                    best_min_hits = page_min_hits;
                 } else if (second == null or (ridx != doc_res_idx.items[best.?.doc] and s.score > second.?.score)) {
                     second = s;
                 }
@@ -646,10 +755,10 @@ fn runSearch(out: *std.Io.Writer.Allocating, query: []const u8, mode: Mode, eco_
         const docs_ok = blk: {
             if (mode != .docs or eco_stale or best_relaxed) break :blk true;
             const src_url = results.items[doc_res_idx.items[b.doc]].url;
-            if (eco) |e| break :blk docsmod.ecoHostOk(util.hostOf(src_url), e);
+            if (eco) |e| break :blk docsmod.ecoUrlOk(src_url, e, query);
             break :blk docsmod.isDocsishUrl(src_url);
         };
-        const hits_ok = b.hits >= min_hits or (terms.len == 2 and b.hits == 1 and b.pat) or (b.hits >= 1 and b.hits + 1 >= min_hits and min_hits <= 2 and b.spat) or (why_how and b.hits >= 1 and b.pat) or b.tail or b.won;
+        const hits_ok = b.hits >= best_min_hits or (terms.len == 2 and b.hits == 1 and b.pat) or (b.hits >= 1 and b.hits + 1 >= best_min_hits and best_min_hits <= 2 and b.spat) or (why_how and b.hits >= 1 and b.pat) or b.tail or b.won;
         if (!local_query and (terms.len > 1 or b.pat or b.score > 6.0) and b.score > 4.0 and hits_ok and docs_ok) {
             var toks: List([]const u8) = .empty;
             try extract.salientTokens(b.text, terms, &toks);
@@ -734,6 +843,11 @@ fn pageFromBody(b: []const u8) ?Page {
     if (std.mem.indexOfScalar(u8, head, 0) != null) return null;
     return .{ .title = "", .text = b };
 }
+fn isHtmlBody(b: []const u8) bool {
+    const head = b[0..@min(b.len, 4096)];
+    if (std.mem.indexOf(u8, head, "%PDF-") != null) return false;
+    return util.containsCi(head, "<html") or util.containsCi(head, "<!doctype") or util.containsCi(head, "<body");
+}
 fn fetchPageArchive(url: []const u8, allow_archive: bool) ?Page {
     var body: ?[]const u8 = null;
     var from_archive = false;
@@ -747,8 +861,9 @@ fn fetchPageArchive(url: []const u8, allow_archive: bool) ?Page {
             from_archive = true;
         }
     }
-    var page = pageFromBody(body orelse return null) orelse return null;
-    if (!from_archive and allow_archive and util.trim(page.text).len < 50) {
+    const raw_body = body orelse return null;
+    var page = pageFromBody(raw_body) orelse return null;
+    if (!from_archive and allow_archive and isHtmlBody(raw_body) and util.trim(page.text).len < 50) {
         if (waybackBody(url)) |wb| {
             if (pageFromBody(wb)) |wp| {
                 if (wp.text.len > page.text.len) page = wp;

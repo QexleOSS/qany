@@ -93,15 +93,51 @@ fn searchAnchored(hay: []const u8, needle: []const u8, first_pos: usize, limit: 
         }
     }
 }
+fn charRarity(c: u8) u8 {
+    if (!std.ascii.isAlphabetic(c) and c != ' ') return 255;
+    return switch (lower(c)) {
+        ' ' => 1,
+        'e' => 2,
+        't' => 3,
+        'a' => 4,
+        'o' => 5,
+        'i' => 6,
+        'n' => 7,
+        's' => 8,
+        'h' => 9,
+        'r' => 10,
+        'd' => 11,
+        'l' => 12,
+        'c' => 13,
+        'u' => 14,
+        'm' => 15,
+        'w' => 16,
+        'f' => 17,
+        'g' => 18,
+        'y' => 19,
+        'p' => 20,
+        'b' => 21,
+        'v' => 22,
+        'k' => 23,
+        'j' => 24,
+        'x' => 25,
+        'q' => 26,
+        'z' => 27,
+        else => 250,
+    };
+}
 pub fn indexOfCi(hay: []const u8, needle: []const u8, start: usize) ?usize {
     if (needle.len == 0 or hay.len < needle.len) return null;
     const last_start = hay.len - needle.len;
     if (start > last_start) return null;
     var anchor: usize = 0;
+    var best_r: u8 = 0;
     for (needle, 0..) |c, idx| {
-        if (!std.ascii.isAlphabetic(c) and c != ' ') {
+        const r = charRarity(c);
+        if (r > best_r) {
+            best_r = r;
             anchor = idx;
-            break;
+            if (r == 255) break;
         }
     }
     const limit = last_start + anchor + 1;
@@ -113,12 +149,174 @@ pub fn containsCi(hay: []const u8, needle: []const u8) bool {
 pub fn lastIndexOf(hay: []const u8, needle: []const u8, before: usize) ?usize {
     const lim = @min(before, hay.len);
     if (lim < needle.len) return null;
-    var i = lim - needle.len;
-    while (true) {
-        if (std.mem.eql(u8, hay[i..][0..needle.len], needle)) return i;
-        if (i == 0) return null;
-        i -= 1;
+    return std.mem.lastIndexOf(u8, hay[0..lim], needle);
+}
+
+pub fn lowerSlice(dst: []u8, src: []const u8) []const u8 {
+    var i: usize = 0;
+    const V = @Vector(16, u8);
+    const vA: V = @splat('A');
+    const vZ: V = @splat('Z');
+    const v32: V = @splat(32);
+    const v0: V = @splat(0);
+    while (i + 16 <= src.len) : (i += 16) {
+        const v: V = src[i..][0..16].*;
+        const is_upper = (v >= vA) & (v <= vZ);
+        dst[i..][0..16].* = v + @select(u8, is_upper, v32, v0);
     }
+    while (i < src.len) : (i += 1) {
+        dst[i] = lower(src[i]);
+    }
+    return dst[0..src.len];
+}
+
+pub fn PrefixSet(comptime raw_patterns: []const []const u8) type {
+    comptime var lower_pats: [raw_patterns.len][]const u8 = undefined;
+    comptime var counts: [256]u16 = @splat(0);
+    @setEvalBranchQuota(50_000);
+    comptime {
+        for (raw_patterns, 0..) |p, idx| {
+            var buf: [p.len]u8 = undefined;
+            for (p, 0..) |ch, j| buf[j] = if (ch >= 'A' and ch <= 'Z') ch + 32 else ch;
+            const frozen = buf;
+            lower_pats[idx] = &frozen;
+            if (p.len > 0) counts[frozen[0]] += 1;
+        }
+    }
+    comptime var offsets: [256]u16 = @splat(0);
+    comptime var sorted_pats: [raw_patterns.len][]const u8 = undefined;
+    comptime {
+        var cur: u16 = 0;
+        for (0..256) |b| {
+            offsets[b] = cur;
+            cur += counts[b];
+        }
+        var curs = offsets;
+        for (lower_pats) |p| {
+            if (p.len > 0) {
+                const b = p[0];
+                sorted_pats[curs[b]] = p;
+                curs[b] += 1;
+            }
+        }
+    }
+    const s_pats = sorted_pats;
+    const s_offs = offsets;
+    const s_cnts = counts;
+    return struct {
+        pub inline fn matchesLower(s_lower: []const u8) bool {
+            if (s_lower.len == 0) return false;
+            const b = s_lower[0];
+            const cnt = s_cnts[b];
+            if (cnt == 0) return false;
+            const off = s_offs[b];
+            for (s_pats[off .. off + cnt]) |p| {
+                if (s_lower.len >= p.len and std.mem.eql(u8, s_lower[0..p.len], p)) return true;
+            }
+            return false;
+        }
+        pub inline fn matchesCi(s: []const u8) bool {
+            if (s.len == 0) return false;
+            const b = lower(s[0]);
+            const cnt = s_cnts[b];
+            if (cnt == 0) return false;
+            const off = s_offs[b];
+            for (s_pats[off .. off + cnt]) |p| {
+                if (s.len >= p.len and eqlCi(s[0..p.len], p)) return true;
+            }
+            return false;
+        }
+    };
+}
+
+pub fn SubstringSet(comptime raw_patterns: []const []const u8) type {
+    @setEvalBranchQuota(200_000);
+    const hash2 = struct {
+        inline fn f(c0: u8, c1: u8) u11 {
+            return @truncate((@as(u16, c0) *% 31) ^ @as(u16, c1));
+        }
+    }.f;
+    comptime var lower_pats: [raw_patterns.len][]const u8 = undefined;
+    comptime var counts: [256]u16 = @splat(0);
+    comptime var bloom: [32]u64 = @splat(0);
+    comptime var min_len: usize = std.math.maxInt(usize);
+    comptime {
+        for (raw_patterns, 0..) |p, idx| {
+            var buf: [p.len]u8 = undefined;
+            for (p, 0..) |ch, j| buf[j] = if (ch >= 'A' and ch <= 'Z') ch + 32 else ch;
+            const frozen = buf;
+            lower_pats[idx] = &frozen;
+            if (p.len < min_len) min_len = p.len;
+            if (p.len >= 2) {
+                counts[frozen[0]] += 1;
+                const h = hash2(frozen[0], frozen[1]);
+                bloom[h >> 6] |= (@as(u64, 1) << @as(u6, @truncate(h)));
+            }
+        }
+        if (raw_patterns.len == 0) min_len = 0;
+    }
+    comptime var offsets: [256]u16 = @splat(0);
+    comptime var sorted_pats: [raw_patterns.len][]const u8 = undefined;
+    comptime {
+        var cur: u16 = 0;
+        for (0..256) |b| {
+            offsets[b] = cur;
+            cur += counts[b];
+        }
+        var curs = offsets;
+        for (lower_pats) |p| {
+            if (p.len >= 2) {
+                const b = p[0];
+                sorted_pats[curs[b]] = p;
+                curs[b] += 1;
+            }
+        }
+    }
+    const s_pats = sorted_pats;
+    const s_offs = offsets;
+    const s_cnts = counts;
+    const s_bloom = bloom;
+    const s_min = min_len;
+    return struct {
+        pub fn matchesLower(hay_lower: []const u8) bool {
+            if (hay_lower.len < s_min or hay_lower.len < 2) return false;
+            const end = hay_lower.len - 1;
+            var i: usize = 0;
+            while (i < end) : (i += 1) {
+                const c0 = hay_lower[i];
+                const c1 = hay_lower[i + 1];
+                const h = hash2(c0, c1);
+                if ((s_bloom[h >> 6] & (@as(u64, 1) << @as(u6, @truncate(h)))) != 0) {
+                    const cnt = s_cnts[c0];
+                    const off = s_offs[c0];
+                    const rem = hay_lower.len - i;
+                    for (s_pats[off .. off + cnt]) |p| {
+                        if (p[1] == c1 and rem >= p.len and std.mem.eql(u8, hay_lower[i..][0..p.len], p)) return true;
+                    }
+                }
+            }
+            return false;
+        }
+        pub fn matchesCi(hay: []const u8) bool {
+            if (hay.len < s_min or hay.len < 2) return false;
+            const end = hay.len - 1;
+            var i: usize = 0;
+            while (i < end) : (i += 1) {
+                const c0 = lower(hay[i]);
+                const c1 = lower(hay[i + 1]);
+                const h = hash2(c0, c1);
+                if ((s_bloom[h >> 6] & (@as(u64, 1) << @as(u6, @truncate(h)))) != 0) {
+                    const cnt = s_cnts[c0];
+                    const off = s_offs[c0];
+                    const rem = hay.len - i;
+                    for (s_pats[off .. off + cnt]) |p| {
+                        if (p[1] == c1 and rem >= p.len and eqlCi(hay[i..][0..p.len], p)) return true;
+                    }
+                }
+            }
+            return false;
+        }
+    };
 }
 pub fn trim(s: []const u8) []const u8 {
     var a: usize = 0;
@@ -225,12 +423,13 @@ pub fn versionParts(s: []const u8) [3]u32 {
 }
 pub fn collapseWs(s: []const u8) ![]const u8 {
     var out: List(u8) = .empty;
+    try out.ensureTotalCapacity(g_alloc, s.len);
     var it = std.mem.tokenizeAny(u8, s, " \t\r\n");
     var first = true;
     while (it.next()) |t| {
-        if (!first) try out.append(g_alloc, ' ');
+        if (!first) out.appendAssumeCapacity(' ');
         first = false;
-        try out.appendSlice(g_alloc, t);
+        out.appendSliceAssumeCapacity(t);
     }
     return out.items;
 }
@@ -242,6 +441,7 @@ pub fn truncateWords(s: []const u8, max: usize) []const u8 {
 pub fn percentEncode(input: []const u8, for_path: bool) ![]const u8 {
     const hex = "0123456789ABCDEF";
     var out: List(u8) = .empty;
+    try out.ensureTotalCapacity(g_alloc, input.len + 16);
     for (input) |c| {
         const unreserved = isAlnum(c) or c == '-' or c == '_' or c == '.' or c == '~';
         if (c == ' ' and !for_path) {
@@ -251,27 +451,26 @@ pub fn percentEncode(input: []const u8, for_path: bool) ![]const u8 {
         } else if (unreserved or (for_path and (c == '(' or c == ')' or c == '\'' or c == ','))) {
             try out.append(g_alloc, c);
         } else {
-            try out.append(g_alloc, '%');
-            try out.append(g_alloc, hex[c >> 4]);
-            try out.append(g_alloc, hex[c & 15]);
+            try out.appendSlice(g_alloc, &.{ '%', hex[c >> 4], hex[c & 15] });
         }
     }
     return out.items;
 }
 pub fn percentDecode(input: []const u8) ![]const u8 {
     var out: List(u8) = .empty;
+    try out.ensureTotalCapacity(g_alloc, input.len);
     var i: usize = 0;
     while (i < input.len) {
         if (input[i] == '%' and i + 2 < input.len) {
             const h1 = hexVal(input[i + 1]) orelse return try g_alloc.dupe(u8, input);
             const h2 = hexVal(input[i + 2]) orelse return try g_alloc.dupe(u8, input);
-            try out.append(g_alloc, @intCast(h1 * 16 + h2));
+            out.appendAssumeCapacity(@intCast(h1 * 16 + h2));
             i += 3;
         } else if (input[i] == '+') {
-            try out.append(g_alloc, ' ');
+            out.appendAssumeCapacity(' ');
             i += 1;
         } else {
-            try out.append(g_alloc, input[i]);
+            out.appendAssumeCapacity(input[i]);
             i += 1;
         }
     }
@@ -297,13 +496,14 @@ pub fn normKey(url: []const u8) ![]const u8 {
     var u = url[0..end];
     while (u.len > 0 and u[u.len - 1] == '/') u = u[0 .. u.len - 1];
     var out: List(u8) = .empty;
+    try out.ensureTotalCapacity(g_alloc, u.len);
     var i: usize = 0;
     if (std.mem.indexOf(u8, u, "://")) |p| {
-        try out.appendSlice(g_alloc, u[0 .. p + 3]);
+        out.appendSliceAssumeCapacity(u[0 .. p + 3]);
         i = p + 3;
         if (startsWithCi(u[i..], "www.")) i += 4;
     }
-    while (i < u.len) : (i += 1) try out.append(g_alloc, lower(u[i]));
+    while (i < u.len) : (i += 1) out.appendAssumeCapacity(lower(u[i]));
     return out.items;
 }
 
